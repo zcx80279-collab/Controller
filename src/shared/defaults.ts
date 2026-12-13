@@ -274,6 +274,7 @@ export function createDefaultConfig(): AppConfig {
     activeProfileId: defaultProfile.id,
     profiles: [defaultProfile, devProfile],
     macros: defaultMacros,
+    macroFolders: ['일반', '개발', '문서', '미디어', '시스템'],
     shortcutPresets: createBuiltInShortcutPresets(),
     activePresetId: null,
     preferences: {

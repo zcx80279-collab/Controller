@@ -39,6 +39,12 @@ interface MacroEditorPanelProps {
   onToggleTestMode: (enabled: boolean) => void;
   selectedSlotIndex: number;
   selectedSlotLabel: string;
+  macroFolders: string[];
+  onCreateFolder: (folderName: string) => { ok: boolean; error?: string };
+  onRenameFolder: (oldName: string, newName: string) => { ok: boolean; error?: string };
+  onDeleteFolder: (folderName: string) => { ok: boolean; error?: string };
+  onMoveMacroFolder: (macroId: string, folderName: string) => void;
+  onToggleFavorite: (macroId: string) => void;
   onCreateMacro: (
     draft: Omit<MacroDefinition, 'id' | 'createdAt' | 'updatedAt'>
   ) => { ok: boolean; macroId?: string; error?: string };
@@ -83,6 +89,12 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
   onToggleTestMode,
   selectedSlotIndex,
   selectedSlotLabel,
+  macroFolders,
+  onCreateFolder,
+  onRenameFolder,
+  onDeleteFolder,
+  onMoveMacroFolder,
+  onToggleFavorite,
   onCreateMacro,
   onUpdateMacro,
   onDeleteMacro,
@@ -92,6 +104,11 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
   const isElectronRuntime = Boolean(window.roundMacroAPI);
   const [selectedId, setSelectedId] = useState<string>(macros[0]?.id ?? '');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [editingFolder, setEditingFolder] = useState<{ oldName: string; newName: string } | null>(null);
+  const [folderActionError, setFolderActionError] = useState<string | null>(null);
 
   const selectedMacro = useMemo(
     () => macros.find((m) => m.id === selectedId) ?? macros[0] ?? null,
@@ -103,16 +120,13 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
   const [draftCategory, setDraftCategory] = useState<string>(selectedMacro?.category ?? '일반');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('ALL');
 
-  const availableCategories = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of macros) {
-      set.add(m.category?.trim() || '일반');
-    }
-    return Array.from(set).sort();
-  }, [macros]);
+  const availableCategories = macroFolders;
+
+  const favoriteCount = useMemo(() => macros.filter((m) => m.isFavorite).length, [macros]);
 
   const filteredMacros = useMemo(() => {
     if (selectedCategoryFilter === 'ALL') return macros;
+    if (selectedCategoryFilter === 'FAVOURITES') return macros.filter((m) => m.isFavorite);
     return macros.filter((m) => (m.category?.trim() || '일반') === selectedCategoryFilter);
   }, [macros, selectedCategoryFilter]);
 
@@ -234,6 +248,15 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
         const next = curr.includes(mod) ? curr.filter((m) => m !== mod) : [...curr, mod];
         return { ...s, modifiers: next };
       })
+    );
+  };
+
+  const handleApplyBulkDelayAfter = (ms: number) => {
+    setDraftSteps((prev) =>
+      prev.map((s) => ({
+        ...s,
+        delayAfterMs: ms > 0 ? ms : undefined,
+      }))
     );
   };
 
@@ -494,7 +517,16 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
               <Folder className="w-4 h-4 text-slate-500" />
               <span className="text-sm font-semibold text-slate-900">매크로 폴더 / 목록</span>
             </div>
-            <span className="text-xs font-mono tabular-nums text-slate-500">{macros.length}개</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFolderModalOpen(true)}
+                className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded transition-colors whitespace-nowrap"
+              >
+                📁 폴더 관리
+              </button>
+              <span className="text-xs font-mono tabular-nums text-slate-500">{macros.length}개</span>
+            </div>
           </div>
 
           {/* Category Filter Tabs */}
@@ -510,7 +542,19 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
             >
               전체 ({macros.length})
             </button>
-            {availableCategories.map((cat) => {
+            <button
+              type="button"
+              onClick={() => setSelectedCategoryFilter('FAVOURITES')}
+              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors inline-flex items-center gap-1 ${
+                selectedCategoryFilter === 'FAVOURITES'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-white text-amber-700 border border-amber-300 hover:bg-amber-50'
+              }`}
+            >
+              <span>⭐ 즐겨찾기</span>
+              <span>({favoriteCount})</span>
+            </button>
+            {macroFolders.map((cat) => {
               const count = macros.filter((m) => (m.category?.trim() || '일반') === cat).length;
               return (
                 <button
@@ -534,27 +578,50 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
               const active = !isCreatingNew && selectedMacro?.id === m.id;
               const categoryLabel = m.category?.trim() || '일반';
               return (
-                <button
+                <div
                   key={m.id}
-                  type="button"
                   onClick={() => loadIntoForm(m)}
-                  className={`w-full text-left px-4 py-3 transition-colors ${
-                    active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                  className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                    active ? 'bg-blue-50/75' : 'hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-slate-900 truncate">{m.name}</span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600 rounded">
-                        {categoryLabel}
-                      </span>
+                    <span className="text-sm font-medium text-slate-900 truncate flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(m.id);
+                        }}
+                        className={`p-0.5 text-xs transition-colors ${
+                          m.isFavorite ? 'text-amber-500 hover:text-amber-600' : 'text-slate-300 hover:text-slate-400'
+                        }`}
+                        title={m.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 지정'}
+                      >
+                        {m.isFavorite ? '★' : '☆'}
+                      </button>
+                      <span className="truncate">{m.name}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <select
+                        value={categoryLabel}
+                        onChange={(e) => onMoveMacroFolder(m.id, e.target.value)}
+                        className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded cursor-pointer"
+                        title="폴더 이동"
+                      >
+                        {macroFolders.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
                       <span className="text-xs font-mono text-slate-500">{m.executionMode}</span>
                     </div>
                   </div>
                   <div className="mt-1 text-xs font-mono text-slate-500 truncate">
                     {macroEngine.summarizeSteps(m.steps)}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -611,21 +678,17 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">카테고리 / 폴더</label>
-              <input
-                type="text"
-                list="category-suggestions"
+              <select
                 value={draftCategory}
                 onChange={(e) => setDraftCategory(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-500"
-                placeholder="예: 일반, 개발, 문서, 시스템"
-              />
-              <datalist id="category-suggestions">
-                <option value="일반" />
-                <option value="개발" />
-                <option value="문서" />
-                <option value="미디어" />
-                <option value="시스템" />
-              </datalist>
+              >
+                {macroFolders.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">실행 방식</label>
@@ -717,6 +780,23 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                   <AppWindow className="w-3.5 h-3.5" />
                   <span>+ Windows 프로그램 실행</span>
                 </button>
+              </div>
+            </div>
+
+            {/* Bulk Inter-Step Custom Delay Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs">
+              <span className="font-medium text-slate-700">단계 간 커스텀 지연 시간(ms) 일괄 적용:</span>
+              <div className="flex items-center gap-1.5">
+                {[0, 30, 50, 100, 200, 500].map((ms) => (
+                  <button
+                    key={ms}
+                    type="button"
+                    onClick={() => handleApplyBulkDelayAfter(ms)}
+                    className="px-2 py-1 font-mono text-xs bg-white border border-slate-300 rounded hover:bg-slate-100 transition-colors shadow-sm"
+                  >
+                    {ms === 0 ? '지연 없음 (0ms)' : `${ms}ms`}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -906,7 +986,7 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
 
                       {/* Post-step delay (delayAfterMs) configuration */}
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs text-slate-600 ml-0 sm:ml-9">
-                        <span className="text-[11px] font-medium text-slate-500">실행 후 지연(Delay After):</span>
+                        <span className="font-medium text-slate-700">단계 간 지연 시간 (Delay After):</span>
                         <div className="flex items-center gap-1">
                           <input
                             type="number"
@@ -924,7 +1004,7 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                           <span className="text-[11px] text-slate-400">ms</span>
                         </div>
                         <div className="flex items-center gap-1">
-                          {[0, 50, 100, 250, 500, 1000].map((ms) => {
+                          {[0, 30, 50, 100, 200, 500].map((ms) => {
                             const current = step.delayAfterMs ?? 0;
                             const isActive =
                               current === ms ||
@@ -1216,6 +1296,145 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* Folder Management Modal */}
+      {folderModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">매크로 폴더 / 그룹 관리</h3>
+              <button
+                type="button"
+                onClick={() => setFolderModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            {folderActionError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded text-xs text-red-800">
+                {folderActionError}
+              </div>
+            )}
+
+            {/* Add Folder Form */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="새 폴더 이름 입력"
+                className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setFolderActionError(null);
+                  const res = onCreateFolder(newFolderName);
+                  if (!res.ok) {
+                    setFolderActionError(res.error ?? '폴더 생성 실패');
+                  } else {
+                    setNewFolderName('');
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded hover:bg-blue-700 whitespace-nowrap"
+              >
+                폴더 추가
+              </button>
+            </div>
+
+            {/* Folder List */}
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded max-h-64 overflow-y-auto">
+              {macroFolders.map((folder) => {
+                const count = macros.filter((m) => (m.category?.trim() || '일반') === folder).length;
+                const isEditing = editingFolder?.oldName === folder;
+                return (
+                  <div key={folder} className="p-3 flex items-center justify-between gap-2 text-xs">
+                    {isEditing ? (
+                      <div className="flex-1 flex gap-1.5">
+                        <input
+                          type="text"
+                          value={editingFolder.newName}
+                          onChange={(e) => setEditingFolder({ ...editingFolder, newName: e.target.value })}
+                          className="flex-1 px-2 py-1 border border-slate-300 rounded text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFolderActionError(null);
+                            const res = onRenameFolder(folder, editingFolder.newName);
+                            if (!res.ok) {
+                              setFolderActionError(res.error ?? '폴더 이름 변경 실패');
+                            } else {
+                              setEditingFolder(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 bg-green-600 text-white rounded text-xs font-medium"
+                        >
+                          저장
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingFolder(null)}
+                          className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-xs"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-900">{folder}</span>
+                          <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-mono">
+                            {count}개 매크로
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {folder !== '일반' && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingFolder({ oldName: folder, newName: folder })}
+                              className="px-2 py-1 text-slate-600 hover:bg-slate-100 rounded text-xs"
+                            >
+                              이름 변경
+                            </button>
+                          )}
+                          {folder !== '일반' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`"${folder}" 폴더를 삭제하시겠습니까? 포함된 매크로들은 "일반" 폴더로 이동됩니다.`)) {
+                                  setFolderActionError(null);
+                                  const res = onDeleteFolder(folder);
+                                  if (!res.ok) setFolderActionError(res.error ?? '폴더 삭제 실패');
+                                }
+                              }}
+                              className="px-2 py-1 text-red-600 hover:bg-red-50 rounded text-xs font-medium"
+                            >
+                              삭제
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setFolderModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

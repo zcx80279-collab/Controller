@@ -143,6 +143,7 @@ export interface MacroDefinition {
   description: string;
   executionMode: MacroExecutionMode;
   category?: string;
+  isFavorite?: boolean;
   steps: MacroStep[];
   createdAt: string;
   updatedAt: string;
@@ -236,6 +237,7 @@ export interface AppConfig {
   activeProfileId: string;
   profiles: ProfileDefinition[];
   macros: MacroDefinition[];
+  macroFolders?: string[];
   shortcutPresets?: ShortcutPreset[];
   activePresetId?: string | null;
   preferences: {

@@ -705,4 +705,139 @@ export class MacroEngine {
       timestamp: new Date().toISOString(),
     };
   }
+
+  public getFolders(config: AppConfig): string[] {
+    const defaultFolders = ['일반', '개발', '문서', '미디어', '시스템'];
+    const stored = Array.isArray(config.macroFolders) ? config.macroFolders : defaultFolders;
+    const fromMacros = config.macros.map((m) => m.category?.trim() || '일반');
+    return Array.from(new Set([...stored, ...fromMacros])).sort();
+  }
+
+  public createFolder(config: AppConfig, folderName: string): { ok: boolean; config: AppConfig; error?: string } {
+    const name = folderName.trim();
+    if (!name) {
+      return { ok: false, config, error: '폴더 이름을 입력해 주세요.' };
+    }
+    const folders = this.getFolders(config);
+    if (folders.includes(name)) {
+      return { ok: false, config, error: '이미 존재하는 폴더 이름입니다.' };
+    }
+    const now = new Date().toISOString();
+    return {
+      ok: true,
+      config: {
+        ...config,
+        macroFolders: [...folders, name].sort(),
+        lastModifiedAt: now,
+      },
+    };
+  }
+
+  public renameFolder(config: AppConfig, oldName: string, newName: string): { ok: boolean; config: AppConfig; error?: string } {
+    const trimmedOld = oldName.trim();
+    const trimmedNew = newName.trim();
+    if (!trimmedNew) {
+      return { ok: false, config, error: '새 폴더 이름을 입력해 주세요.' };
+    }
+    const folders = this.getFolders(config);
+    if (!folders.includes(trimmedOld)) {
+      return { ok: false, config, error: '존재하지 않는 폴더입니다.' };
+    }
+    if (trimmedOld === trimmedNew) {
+      return { ok: true, config };
+    }
+    if (folders.includes(trimmedNew)) {
+      return { ok: false, config, error: '이미 존재하는 폴더 이름입니다.' };
+    }
+
+    const now = new Date().toISOString();
+    const nextFolders = folders.map((f) => (f === trimmedOld ? trimmedNew : f)).sort();
+    const nextMacros = config.macros.map((m) => {
+      const cat = m.category?.trim() || '일반';
+      if (cat === trimmedOld) {
+        return { ...m, category: trimmedNew, updatedAt: now };
+      }
+      return m;
+    });
+
+    return {
+      ok: true,
+      config: {
+        ...config,
+        macroFolders: nextFolders,
+        macros: nextMacros,
+        lastModifiedAt: now,
+      },
+    };
+  }
+
+  public deleteFolder(config: AppConfig, folderName: string): { ok: boolean; config: AppConfig; error?: string } {
+    const target = folderName.trim();
+    if (target === '일반') {
+      return { ok: false, config, error: '"일반" 기본 폴더는 삭제할 수 없습니다.' };
+    }
+    const folders = this.getFolders(config);
+    if (!folders.includes(target)) {
+      return { ok: false, config, error: '존재하지 않는 폴더입니다.' };
+    }
+
+    const now = new Date().toISOString();
+    const nextFolders = folders.filter((f) => f !== target);
+    const nextMacros = config.macros.map((m) => {
+      const cat = m.category?.trim() || '일반';
+      if (cat === target) {
+        return { ...m, category: '일반', updatedAt: now };
+      }
+      return m;
+    });
+
+    return {
+      ok: true,
+      config: {
+        ...config,
+        macroFolders: nextFolders.length > 0 ? nextFolders : ['일반'],
+        macros: nextMacros,
+        lastModifiedAt: now,
+      },
+    };
+  }
+
+  public moveMacroFolder(config: AppConfig, macroId: string, folderName: string): { ok: boolean; config: AppConfig; error?: string } {
+    const targetFolder = folderName.trim() || '일반';
+    const now = new Date().toISOString();
+    const targetMacro = config.macros.find((m) => m.id === macroId);
+    if (!targetMacro) {
+      return { ok: false, config, error: '대상 매크로를 찾을 수 없습니다.' };
+    }
+
+    const folders = this.getFolders(config);
+    const nextFolders = folders.includes(targetFolder) ? folders : [...folders, targetFolder].sort();
+
+    return {
+      ok: true,
+      config: {
+        ...config,
+        macroFolders: nextFolders,
+        macros: config.macros.map((m) => (m.id === macroId ? { ...m, category: targetFolder, updatedAt: now } : m)),
+        lastModifiedAt: now,
+      },
+    };
+  }
+
+  public toggleFavorite(config: AppConfig, macroId: string): { ok: boolean; config: AppConfig; error?: string } {
+    const now = new Date().toISOString();
+    const target = config.macros.find((m) => m.id === macroId);
+    if (!target) {
+      return { ok: false, config, error: '대상 매크로를 찾을 수 없습니다.' };
+    }
+    const nextFavorite = !target.isFavorite;
+    return {
+      ok: true,
+      config: {
+        ...config,
+        macros: config.macros.map((m) => (m.id === macroId ? { ...m, isFavorite: nextFavorite, updatedAt: now } : m)),
+        lastModifiedAt: now,
+      },
+    };
+  }
 }

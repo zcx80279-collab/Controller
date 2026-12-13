@@ -337,6 +337,16 @@ export function normalizeLoadedConfig(config: AppConfig): AppConfig {
       ? SlotTransitionMode.STOP_AT_ENDS
       : SlotTransitionMode.CIRCULAR;
 
+  const defaultFolders = ['일반', '개발', '문서', '미디어', '시스템'];
+  const macroFolders = Array.isArray(config.macroFolders) && config.macroFolders.length > 0
+    ? Array.from(new Set(config.macroFolders.map((f) => f.trim()).filter(Boolean)))
+    : Array.from(
+        new Set([
+          ...defaultFolders,
+          ...(config.macros?.map((m) => m.category?.trim() || '일반') || []),
+        ])
+      ).sort();
+
   return {
     ...config,
     schemaVersion: config.schemaVersion || CONFIG_SCHEMA_VERSION,
@@ -347,9 +357,11 @@ export function normalizeLoadedConfig(config: AppConfig): AppConfig {
     macros: Array.isArray(config.macros)
       ? config.macros.map((m) => ({
           ...m,
+          isFavorite: Boolean(m.isFavorite),
           steps: Array.isArray(m.steps) ? m.steps.map(normalizeMacroStep) : [],
         }))
       : [],
+    macroFolders,
     shortcutPresets,
     activePresetId: activePresetExists ? config.activePresetId : null,
     preferences: {

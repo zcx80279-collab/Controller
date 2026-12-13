@@ -394,11 +394,42 @@ export class ProfileManager {
             buttons: slot.buttons.filter((b) => b.slotIndex !== slotIndex),
           };
         });
-        const nextActiveSlot = updatedSlots[activeSlotIdx - 1];
+        const nextActiveSlot =
+          updatedSlots.find((s) => s.slotIndex === activeSlotIdx) ?? updatedSlots[0];
         return {
           ...p,
           macroSlots: updatedSlots,
-          buttons: nextActiveSlot.buttons,
+          buttons: nextActiveSlot?.buttons ?? [],
+          updatedAt: now,
+        };
+      }),
+      lastModifiedAt: now,
+    };
+  }
+
+  public clearCustomZoneButtons(config: AppConfig, profileId: string): AppConfig {
+    const now = new Date().toISOString();
+    this.diagnostics.log(LogLevel.INFO, 'ProfileManager', '현재 페이지 커스텀 네모박스 전체 삭제');
+
+    return {
+      ...config,
+      profiles: config.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const activeSlotIdx = p.activeMacroSlotIndex;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (slot.slotIndex !== activeSlotIdx) return slot;
+          if ((slot.layout ?? p.layout) !== LayoutPreset.CUSTOM_ZONES) return slot;
+          return {
+            ...slot,
+            buttons: [],
+          };
+        });
+        const nextActiveSlot =
+          updatedSlots.find((s) => s.slotIndex === activeSlotIdx) ?? updatedSlots[0];
+        return {
+          ...p,
+          macroSlots: updatedSlots,
+          buttons: nextActiveSlot?.buttons ?? [],
           updatedAt: now,
         };
       }),

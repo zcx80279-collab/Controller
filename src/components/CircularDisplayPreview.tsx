@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronLeft, ChevronRight, Eye, EyeOff, MousePointer2, Move, Plus, Pointer } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, EyeOff, MousePointer2, Move, Plus, Pointer, Trash2, X } from 'lucide-react';
 import {
   CustomZoneRect,
   DISPLAY_HEIGHT,
@@ -43,6 +43,7 @@ interface CircularDisplayPreviewProps {
   mouseCursorSpeed?: number;
   onUpdateButtonRect?: (slotIndex: number, rect: CustomZoneRect) => void;
   onAddCustomZone?: (rect?: CustomZoneRect) => void;
+  onDeleteCustomZone?: (slotIndex: number) => void;
 }
 
 type ControllerDisplayMode = 'MACRO' | 'MOUSE';
@@ -129,6 +130,7 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
   mouseCursorSpeed = 2,
   onUpdateButtonRect,
   onAddCustomZone,
+  onDeleteCustomZone,
 }) => {
   const uid = useId().replace(/:/g, '');
   const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number; slot: number | null } | null>(null);
@@ -735,6 +737,22 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
                 <span>박스 추가</span>
               </button>
             )}
+            {onDeleteCustomZone && (
+              <button
+                type="button"
+                disabled={!selectedButton}
+                onClick={() => selectedButton && onDeleteCustomZone(selectedButton.slotIndex)}
+                title={
+                  selectedButton
+                    ? `선택된 네모박스 #${selectedButton.slotIndex} 삭제 (Delete)`
+                    : '삭제할 네모박스를 선택하세요'
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 bg-white text-red-600 font-semibold hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>박스 삭제</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -752,6 +770,20 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
         }`}
       >
         <div
+          tabIndex={displayMode === 'MACRO' && isCustomZonesLayout && customEditMode ? 0 : -1}
+          onKeyDown={(e) => {
+            if (
+              displayMode === 'MACRO' &&
+              isCustomZonesLayout &&
+              customEditMode &&
+              selectedButton &&
+              onDeleteCustomZone &&
+              (e.key === 'Delete' || e.key === 'Backspace')
+            ) {
+              e.preventDefault();
+              onDeleteCustomZone(selectedButton.slotIndex);
+            }
+          }}
           onPointerDown={handleDisplayPointerDown}
           onPointerMove={handleDisplayPointerMove}
           onPointerUp={handleDisplayPointerUp}
@@ -761,7 +793,7 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
             setHoverCoords(null);
           }}
           onContextMenu={(e) => e.preventDefault()}
-          className={`relative w-[360px] h-[360px] rounded-full overflow-hidden select-none shadow-inner touch-none ${
+          className={`relative w-[360px] h-[360px] rounded-full overflow-hidden select-none shadow-inner touch-none focus:outline-none ${
             displayMode === 'MOUSE' ? 'cursor-crosshair' : 'cursor-pointer'
           }`}
           role="region"
@@ -1300,9 +1332,24 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
                     </span>
                   )}
 
-                  {/* 4 Corner Resize Handles in Edit Mode */}
+                  {/* 4 Corner Resize Handles & Quick Delete Button in Edit Mode */}
                   {customEditMode && !deviceTruePreview && isSelected && (
                     <>
+                      {onDeleteCustomZone && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteCustomZone(btn.slotIndex);
+                          }}
+                          title={`네모박스 #${btn.slotIndex} 삭제`}
+                          aria-label={`네모박스 #${btn.slotIndex} 삭제`}
+                          className="absolute -top-2.5 right-3 w-5 h-5 rounded-full bg-red-600 hover:bg-red-700 text-white border border-white shadow flex items-center justify-center z-10 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
                       {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
                         <div
                           key={corner}

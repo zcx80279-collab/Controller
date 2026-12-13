@@ -728,6 +728,19 @@ export function App() {
                         mutateConfig(added.config);
                         setSelectedSlotIndex(added.createdSlotIndex);
                       }}
+                      onDeleteCustomZone={(slotIdx: number) => {
+                        const nextConfig = profileManager.deleteCustomZoneButton(
+                          config,
+                          activeProfile.id,
+                          slotIdx
+                        );
+                        mutateConfig(nextConfig);
+                        const nextProfile = profileManager.getActiveProfile(nextConfig);
+                        if (selectedSlotIndex === slotIdx) {
+                          setSelectedSlotIndex(nextProfile.buttons[0]?.slotIndex ?? 1);
+                        }
+                        showToast('ok', `커스텀 네모박스 #${slotIdx}을 삭제했습니다.`);
+                      }}
                     />
                   </div>
 
@@ -775,11 +788,25 @@ export function App() {
                         mutateConfig(dup.config);
                         if (dup.createdSlotIndex !== null) setSelectedSlotIndex(dup.createdSlotIndex);
                       }}
-                      onDeleteCustomZone={(slotIdx: number) =>
-                        mutateConfig(
-                          profileManager.deleteCustomZoneButton(config, activeProfile.id, slotIdx)
-                        )
-                      }
+                      onDeleteCustomZone={(slotIdx: number) => {
+                        const nextConfig = profileManager.deleteCustomZoneButton(
+                          config,
+                          activeProfile.id,
+                          slotIdx
+                        );
+                        mutateConfig(nextConfig);
+                        const nextProfile = profileManager.getActiveProfile(nextConfig);
+                        if (selectedSlotIndex === slotIdx) {
+                          setSelectedSlotIndex(nextProfile.buttons[0]?.slotIndex ?? 1);
+                        }
+                        showToast('ok', `커스텀 네모박스 #${slotIdx}을 삭제했습니다.`);
+                      }}
+                      onClearCustomZones={() => {
+                        mutateConfig(profileManager.clearCustomZoneButtons(config, activeProfile.id));
+                        setSelectedSlotIndex(1);
+                        showToast('ok', '현재 페이지의 커스텀 네모박스를 모두 삭제했습니다.');
+                      }}
+                      onSelectSlot={(slotIdx: number) => setSelectedSlotIndex(slotIdx)}
                     />
                   </div>
                 </div>
@@ -910,6 +937,26 @@ export function App() {
                 onToggleTestMode={handleToggleTestMode}
                 selectedSlotIndex={selectedSlotIndex}
                 selectedSlotLabel={selectedButton.label}
+                macroFolders={macroEngine.getFolders(config)}
+                onCreateFolder={(name) => {
+                  const res = macroEngine.createFolder(config, name);
+                  if (res.ok) mutateConfig(res.config);
+                  return { ok: res.ok, error: res.error };
+                }}
+                onRenameFolder={(oldName, newName) => {
+                  const res = macroEngine.renameFolder(config, oldName, newName);
+                  if (res.ok) mutateConfig(res.config);
+                  return { ok: res.ok, error: res.error };
+                }}
+                onDeleteFolder={(folderName) => {
+                  const res = macroEngine.deleteFolder(config, folderName);
+                  if (res.ok) mutateConfig(res.config);
+                  return { ok: res.ok, error: res.error };
+                }}
+                onMoveMacroFolder={(macroId, folderName) => {
+                  const res = macroEngine.moveMacroFolder(config, macroId, folderName);
+                  if (res.ok) mutateConfig(res.config);
+                }}
                 onCreateMacro={(draft) => {
                   const res = macroEngine.createMacro(config, draft);
                   if (res.ok) mutateConfig(res.config);
@@ -933,6 +980,10 @@ export function App() {
                     )
                   );
                   showToast('ok', `슬롯 ${selectedSlotIndex}(${selectedButton?.label ?? '선택 영역'})에 매크로를 연결했습니다.`);
+                }}
+                onToggleFavorite={(macroId) => {
+                  const res = macroEngine.toggleFavorite(config, macroId);
+                  if (res.ok) mutateConfig(res.config);
                 }}
                 onTestMacro={(macro) => macroEngine.executeMacroOnPc(macro)}
               />
