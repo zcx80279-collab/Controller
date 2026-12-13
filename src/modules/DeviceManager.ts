@@ -175,6 +175,11 @@ export class DeviceManager {
           if (p.macroId) {
             this.macroEventListeners.forEach((fn) => fn(p.macroId!, p.slot ?? -1, p.testMode));
           }
+        } else if (evt.type === 'traffic' && evt.payload && typeof evt.payload === 'object') {
+          const p = evt.payload as { direction?: 'TX' | 'RX'; bytes?: number; command?: string };
+          if ((p.direction === 'TX' || p.direction === 'RX') && typeof p.bytes === 'number') {
+            this.diagnostics.recordPacketTraffic(p.direction, p.bytes, p.command);
+          }
         }
       });
       return;
@@ -748,6 +753,7 @@ export class DeviceManager {
           const { value, done } = await this.webReader.read();
           if (done) break;
           if (value) {
+            this.diagnostics.recordPacketTraffic('RX', value.byteLength);
             const text = decoder.decode(value, { stream: true });
             const frames = this.webParser.pushChunk(text);
             for (const frame of frames) {
@@ -870,13 +876,17 @@ export class DeviceManager {
         timeoutId,
       });
 
-      this.webWriter!.write(encoded).catch((writeErr) => {
-        clearTimeout(timeoutId);
-        this.pendingRequests.delete(msg.requestId);
-        const writeErrMsg = writeErr instanceof Error ? writeErr.message : String(writeErr);
-        this.diagnostics.log(LogLevel.ERROR, 'Protocol', `TX Write Error [${msg.requestId}]: ${writeErrMsg}`);
-        reject(writeErr instanceof Error ? writeErr : new Error(String(writeErr)));
-      });
+      this.webWriter!.write(encoded)
+        .then(() => {
+          this.diagnostics.recordPacketTraffic('TX', encoded.byteLength, command);
+        })
+        .catch((writeErr) => {
+          clearTimeout(timeoutId);
+          this.pendingRequests.delete(msg.requestId);
+          const writeErrMsg = writeErr instanceof Error ? writeErr.message : String(writeErr);
+          this.diagnostics.log(LogLevel.ERROR, 'Protocol', `TX Write Error [${msg.requestId}]: ${writeErrMsg}`);
+          reject(writeErr instanceof Error ? writeErr : new Error(String(writeErr)));
+        });
     });
   }
 

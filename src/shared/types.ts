@@ -508,7 +508,7 @@ export interface RoundMacroDesktopAPI {
     uploadPageImage: (payload: PageImageUploadPayload) => Promise<{ ok: boolean; error?: string }>;
     clearPageImage: (pageIndex: number) => Promise<{ ok: boolean; error?: string }>;
     onImageUploadProgress: (callback: (event: ImageUploadProgressEvent) => void) => () => void;
-    onConnectionEvent: (callback: (event: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event'; payload?: unknown }) => void) => () => void;
+    onConnectionEvent: (callback: (event: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event' | 'traffic'; payload?: unknown }) => void) => () => void;
   };
   app?: {
     setBackgroundTrayEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;

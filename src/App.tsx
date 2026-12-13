@@ -7,6 +7,9 @@ import {
   Keyboard,
   Layers,
   LayoutGrid,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Save,
   Send,
 } from 'lucide-react';
 import {
@@ -37,7 +40,7 @@ import { MacroEditorPanel } from './components/MacroEditorPanel';
 import { ProfilePanel } from './components/ProfilePanel';
 import { PresetPanel } from './components/PresetPanel';
 import { ConfigPanel } from './components/ConfigPanel';
-import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { DiagnosticsPanel, formatBps } from './components/DiagnosticsPanel';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
 import { UpdateModal } from './components/UpdateModal';
 import { BackgroundImageModal } from './components/BackgroundImageModal';
@@ -100,6 +103,14 @@ export function App() {
   const [isTestMode, setIsTestMode] = useState<boolean>(() => macroEngine.isTestMode());
   const [visualFeedback, setVisualFeedback] = useState<MacroTestVisualEvent | null>(null);
   const [, setDiagTick] = useState(0);
+  const [trafficTick, setTrafficTick] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('rmc_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetInProgress, setResetInProgress] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -189,6 +200,9 @@ export function App() {
     const unsubDiag = diagnostics.subscribe(() => {
       setDiagTick((t) => t + 1);
     });
+    const unsubTraffic = diagnostics.subscribeTraffic(() => {
+      setTrafficTick((t) => t + 1);
+    });
     const unsubMacroEngine = macroEngine.subscribe(() => {
       setIsTestMode(macroEngine.isTestMode());
     });
@@ -268,12 +282,41 @@ export function App() {
       mounted = false;
       unsubDevice();
       unsubDiag();
+      unsubTraffic();
       unsubMacroEngine();
       unsubVisual();
       unsubMacro();
       deviceManager.dispose();
     };
   }, [configManager, deviceManager, diagnostics, macroEngine]);
+
+  const trafficSnapshot = useMemo(
+    () => diagnostics.getTrafficSnapshot(60),
+    [diagnostics, trafficTick]
+  );
+  const liveTotalBps =
+    trafficSnapshot.summary.currentTxBps + trafficSnapshot.summary.currentRxBps;
+
+  // Advance 1-second rolling USB traffic window smoothly while Diagnostics is open or traffic is active
+  useEffect(() => {
+    if (activeNav !== 'diagnostics' && liveTotalBps === 0) return;
+    const timer = window.setInterval(() => {
+      setTrafficTick((t) => t + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeNav, liveTotalBps]);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('rmc_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const activeProfile = useMemo(
     () => profileManager.getActiveProfile(config),
@@ -545,86 +588,175 @@ export function App() {
 
       {/* Main Desktop Workbench */}
       <div className="flex-1 flex min-h-0">
-        {/* Sidebar Navigation (224px) */}
-        <aside className="w-56 bg-white border-r border-slate-200 p-3 flex flex-col justify-between shrink-0">
-          <nav className="space-y-1" aria-label="주 메뉴">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveNav(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+        {/* Sidebar Navigation (Collapsible: 224px expanded / 64px icon-only) */}
+        <aside
+          className={`${
+            sidebarCollapsed ? 'w-16 px-2 py-3' : 'w-56 p-3'
+          } bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 transition-[width] duration-200`}
+        >
+          <div className="space-y-2">
+            <div
+              className={`flex items-center ${
+                sidebarCollapsed ? 'justify-center' : 'justify-between px-1'
+              }`}
+            >
+              {!sidebarCollapsed && (
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  메뉴
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title={sidebarCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+                aria-label={sidebarCollapsed ? '사이드바 펼치기' : '사이드바 접기'}
+                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            <nav className="space-y-1" aria-label="주 메뉴">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeNav === item.id;
+                const isDiagnostics = item.id === 'diagnostics';
+                const tooltipText = isDiagnostics
+                  ? `${item.label} · USB ${formatBps(liveTotalBps)}`
+                  : item.label;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveNav(item.id)}
+                    title={sidebarCollapsed ? tooltipText : undefined}
+                    aria-label={tooltipText}
+                    className={`w-full flex items-center ${
+                      sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3 py-2'
+                    } text-sm font-medium rounded-md transition-colors whitespace-nowrap relative ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="relative shrink-0">
+                        <Icon className="w-4 h-4" />
+                        {sidebarCollapsed && isDiagnostics && liveTotalBps > 0 && (
+                          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                        )}
+                      </span>
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+
+                    {!sidebarCollapsed && isDiagnostics && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums shrink-0 ${
+                          active
+                            ? liveTotalBps > 0
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-slate-800 text-slate-300'
+                            : liveTotalBps > 0
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            liveTotalBps > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                          }`}
+                        />
+                        {formatBps(liveTotalBps)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
           {/* Compact Preset & Profile Switchers inside Sidebar */}
-          <div className="pt-4 border-t border-slate-200 space-y-2.5">
-            <div className="space-y-1">
-              <label htmlFor="sidebar-preset-select" className="block text-xs font-medium text-slate-500 px-1">
-                빠른 단축키 프리셋
-              </label>
-              <select
-                id="sidebar-preset-select"
-                value={activePresetStatus.preset?.id ?? ''}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    void handleApplyPreset(e.target.value);
-                  }
-                }}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-800 focus:outline-none focus:border-blue-500"
+          {sidebarCollapsed ? (
+            <div className="pt-3 border-t border-slate-200 flex flex-col items-center">
+              <button
+                type="button"
+                onClick={handleSavePcConfig}
+                title={hasUnsavedChanges ? 'PC 설정 저장 *' : 'PC 설정 저장됨'}
+                aria-label={hasUnsavedChanges ? 'PC 설정 저장 *' : 'PC 설정 저장됨'}
+                className={`relative p-2.5 rounded-md transition-colors ${
+                  hasUnsavedChanges
+                    ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                }`}
               >
-                <option value="">
-                  {activePresetStatus.preset ? '-- 프리셋 선택 --' : '미적용 (개별 설정)'}
-                </option>
-                {presets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                    {activePresetStatus.preset?.id === preset.id && activePresetStatus.isModified
-                      ? ' (수정됨)'
-                      : ''}
-                  </option>
-                ))}
-              </select>
+                <Save className="w-4 h-4" />
+                {hasUnsavedChanges && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
+                )}
+              </button>
             </div>
+          ) : (
+            <div className="pt-4 border-t border-slate-200 space-y-2.5">
+              <div className="space-y-1">
+                <label htmlFor="sidebar-preset-select" className="block text-xs font-medium text-slate-500 px-1">
+                  빠른 단축키 프리셋
+                </label>
+                <select
+                  id="sidebar-preset-select"
+                  value={activePresetStatus.preset?.id ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void handleApplyPreset(e.target.value);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-800 focus:outline-none focus:border-blue-500"
+                >
+                  <option value="">
+                    {activePresetStatus.preset ? '-- 프리셋 선택 --' : '미적용 (개별 설정)'}
+                  </option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                      {activePresetStatus.preset?.id === preset.id && activePresetStatus.isModified
+                        ? ' (수정됨)'
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div className="space-y-1">
-              <label htmlFor="sidebar-profile-select" className="block text-xs font-medium text-slate-500 px-1">
-                빠른 프로필 전환
-              </label>
-              <select
-                id="sidebar-profile-select"
-                value={config.activeProfileId}
-                onChange={(e) => mutateConfig(profileManager.switchProfile(config, e.target.value))}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-800 focus:outline-none focus:border-blue-500"
+              <div className="space-y-1">
+                <label htmlFor="sidebar-profile-select" className="block text-xs font-medium text-slate-500 px-1">
+                  빠른 프로필 전환
+                </label>
+                <select
+                  id="sidebar-profile-select"
+                  value={config.activeProfileId}
+                  onChange={(e) => mutateConfig(profileManager.switchProfile(config, e.target.value))}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-800 focus:outline-none focus:border-blue-500"
+                >
+                  {config.profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSavePcConfig}
+                className="w-full py-1.5 px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
               >
-                {config.profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                {hasUnsavedChanges ? 'PC 설정 저장 *' : 'PC 설정 저장됨'}
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={handleSavePcConfig}
-              className="w-full py-1.5 px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
-            >
-              {hasUnsavedChanges ? 'PC 설정 저장 *' : 'PC 설정 저장됨'}
-            </button>
-          </div>
+          )}
         </aside>
 
         {/* Main Content Viewport */}
@@ -1085,7 +1217,9 @@ export function App() {
                 lastComm={diagnostics.getLastComm()}
                 lastError={diagnostics.getLastError()}
                 logs={diagnostics.getLogs()}
+                trafficSnapshot={trafficSnapshot}
                 onClearLogs={() => diagnostics.clearLogs()}
+                onClearTraffic={() => diagnostics.clearTrafficStats()}
                 onExportReport={handleExportDiagnostics}
               />
             )}

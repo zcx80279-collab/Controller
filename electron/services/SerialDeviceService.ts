@@ -19,7 +19,7 @@ const ESPRESSIF_VID_HEX = '303A';
 const DEFAULT_BAUD_RATE = 115200;
 
 type DeviceEvent = {
-  type: 'disconnected' | 'reconnected' | 'error' | 'macro_event';
+  type: 'disconnected' | 'reconnected' | 'error' | 'macro_event' | 'traffic';
   payload?: unknown;
 };
 
@@ -80,6 +80,9 @@ export class SerialDeviceService {
       this.parser.reset();
 
       serial.on('data', (buf: Buffer) => {
+        if (buf.byteLength > 0) {
+          this.emit({ type: 'traffic', payload: { direction: 'RX', bytes: buf.byteLength } });
+        }
         const frames = this.parser.pushChunk(buf.toString('utf8'));
         for (const frame of frames) {
           if (!frame.ok || !frame.message) continue;
@@ -370,11 +373,17 @@ export class SerialDeviceService {
 
       this.pending.set(msg.requestId, { resolve, reject, timer });
 
+      const txByteLength = Buffer.byteLength(frame, 'utf8');
       this.port!.write(frame, 'utf8', (err) => {
         if (err) {
           clearTimeout(timer);
           this.pending.delete(msg.requestId);
           reject(err);
+        } else if (txByteLength > 0) {
+          this.emit({
+            type: 'traffic',
+            payload: { direction: 'TX', bytes: txByteLength, command },
+          });
         }
       });
     });

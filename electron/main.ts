@@ -614,6 +614,27 @@ function registerIpcHandlers(): void {
       return;
     }
 
+    if (event.type === 'traffic') {
+      const raw = event.payload as { direction?: unknown; bytes?: unknown; command?: unknown } | undefined;
+      if (
+        raw &&
+        (raw.direction === 'TX' || raw.direction === 'RX') &&
+        typeof raw.bytes === 'number' &&
+        Number.isFinite(raw.bytes) &&
+        raw.bytes > 0
+      ) {
+        mainWindow.webContents.send('rmc:device:event', {
+          type: 'traffic',
+          payload: {
+            direction: raw.direction,
+            bytes: Math.round(raw.bytes),
+            ...(typeof raw.command === 'string' ? { command: raw.command } : {}),
+          },
+        });
+      }
+      return;
+    }
+
     mainWindow.webContents.send('rmc:device:event', event);
   });
 }

@@ -56,7 +56,7 @@ const api: RoundMacroDesktopAPI = {
     onConnectionEvent: (callback) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        data: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event'; payload?: unknown }
+        data: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event' | 'traffic'; payload?: unknown }
       ) => {
         callback(data);
       };
