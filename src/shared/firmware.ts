@@ -8,7 +8,7 @@ export const JC3636W518C_TARGET = {
   boardModel: 'Guition JC3636W518C',
   mcu: 'esp32s3',
   flashSize: '16MB',
-  flashMode: 'qio',
+  flashMode: 'dio',
   flashFreq: '80m',
   espressifVid: '303A',
   espressifBootloaderPid: '1001',
