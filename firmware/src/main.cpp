@@ -146,8 +146,8 @@ static void handleProtocolMessage(const JsonDocument& doc) {
   if (strcmp(cmd, "IMAGE_UPLOAD_BEGIN") == 0) {
     int pageIndex = doc["data"]["pageIndex"] | 0;
     String imageId = doc["data"]["imageId"] | "";
-    uint32_t totalBytes = doc["data"]["totalBytes"] | 0;
-    uint32_t crc32 = doc["data"]["crc32"] | 0;
+    uint32_t totalBytes = doc["data"]["totalBytes"] | 0UL;
+    uint32_t crc32 = doc["data"]["crc32"] | 0UL;
     String err;
     if (!g_images.beginUpload(pageIndex, imageId, totalBytes, crc32, err)) {
       g_protocol.sendError(reqId, "ERR_IMAGE_BEGIN", err.c_str(), true);
@@ -159,7 +159,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
 
   if (strcmp(cmd, "IMAGE_UPLOAD_CHUNK") == 0) {
     int pageIndex = doc["data"]["pageIndex"] | 0;
-    uint32_t chunkIndex = doc["data"]["chunkIndex"] | 0;
+    uint32_t chunkIndex = doc["data"]["chunkIndex"] | 0UL;
     const char* b64 = doc["data"]["data"] | "";
     String err;
     if (!g_images.writeChunk(pageIndex, chunkIndex, b64, err)) {
@@ -173,7 +173,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
   if (strcmp(cmd, "IMAGE_UPLOAD_END") == 0) {
     int pageIndex = doc["data"]["pageIndex"] | 0;
     String imageId = doc["data"]["imageId"] | "";
-    uint32_t crc32 = doc["data"]["crc32"] | 0;
+    uint32_t crc32 = doc["data"]["crc32"] | 0UL;
     String err;
     if (!g_images.finishUpload(pageIndex, imageId, crc32, err)) {
       g_protocol.sendError(reqId, "ERR_IMAGE_END", err.c_str(), true);
