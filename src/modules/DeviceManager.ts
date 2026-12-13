@@ -1,18 +1,23 @@
 import {
+  AppConfig,
   ConnectionState,
   DeviceCompactConfig,
   DeviceInfo,
   DeviceStatus,
+  ImageUploadProgressEvent,
   LogLevel,
+  PageImageUploadPayload,
   ProtocolCommand,
   ProtocolMessage,
   UsbPortCandidate,
 } from '../shared/types';
 import {
   buildProtocolMessage,
+  compileDeviceCompactConfig,
   encodeProtocolFrame,
   ProtocolStreamParser,
 } from '../shared/protocol';
+import { bakePageToRgb565 } from '../shared/imageEncoding';
 import { DiagnosticsManager } from './DiagnosticsManager';
 
 // Espressif ESP32-S3 Native USB VID (0x303A)
@@ -487,6 +492,172 @@ export class DeviceManager {
       const error = err instanceof Error ? err.message : String(err);
       return { ok: false, error };
     }
+  }
+
+  public async uploadPageImage(
+    payload: PageImageUploadPayload,
+    onProgress?: (evt: ImageUploadProgressEvent) => void
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.isFlashing) {
+      return { ok: false, error: '펌웨어 설치 진행 중에는 이미지 전송이 중지됩니다.' };
+    }
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '연결된 기기가 없습니다.' };
+    }
+
+    if (window.roundMacroAPI) {
+      const unsub = onProgress
+        ? window.roundMacroAPI.device.onImageUploadProgress(onProgress)
+        : undefined;
+      try {
+        return await window.roundMacroAPI.device.uploadPageImage(payload);
+      } finally {
+        unsub?.();
+      }
+    }
+
+    // Web Serial fallback
+    try {
+      const totalChunks = payload.chunks.length;
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: 0,
+        totalChunks,
+        percent: 0,
+        stage: 'PREPARING',
+      });
+      await this.sendWebSerialRequest(ProtocolCommand.IMAGE_UPLOAD_BEGIN, {
+        pageIndex: payload.pageIndex,
+        imageId: payload.imageId,
+        totalBytes: payload.totalBytes,
+        crc32: payload.crc32,
+        totalChunks,
+      });
+      for (let i = 0; i < totalChunks; i++) {
+        await this.sendWebSerialRequest(ProtocolCommand.IMAGE_UPLOAD_CHUNK, {
+          pageIndex: payload.pageIndex,
+          chunkIndex: i,
+          data: payload.chunks[i],
+        });
+        onProgress?.({
+          pageIndex: payload.pageIndex,
+          sentChunks: i + 1,
+          totalChunks,
+          percent: Math.round(((i + 1) / Math.max(1, totalChunks)) * 95),
+          stage: 'UPLOADING',
+        });
+      }
+      await this.sendWebSerialRequest(ProtocolCommand.IMAGE_UPLOAD_END, {
+        pageIndex: payload.pageIndex,
+        imageId: payload.imageId,
+        crc32: payload.crc32,
+      });
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: totalChunks,
+        totalChunks,
+        percent: 100,
+        stage: 'DONE',
+      });
+      return { ok: true };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: 0,
+        totalChunks: payload.chunks.length,
+        percent: 0,
+        stage: 'ERROR',
+        message: error,
+      });
+      return { ok: false, error };
+    }
+  }
+
+  public async clearPageImage(pageIndex: number): Promise<{ ok: boolean; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '연결된 기기가 없습니다.' };
+    }
+    if (window.roundMacroAPI) {
+      return window.roundMacroAPI.device.clearPageImage(pageIndex);
+    }
+    try {
+      await this.sendWebSerialRequest(ProtocolCommand.IMAGE_CLEAR, { pageIndex });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Bakes each page's background + transparent PNG icons into RGB565, uploads only changed
+   * pages atomically (preserving existing device images/config on failure), then sends SET_CONFIG.
+   */
+  public async syncProfileImagesAndConfig(
+    config: AppConfig,
+    onProgress?: (evt: ImageUploadProgressEvent) => void
+  ): Promise<{ ok: boolean; error?: string }> {
+    const activeProfile =
+      config.profiles.find((p) => p.id === config.activeProfileId) ?? config.profiles[0];
+    if (!activeProfile) {
+      return { ok: false, error: '활성 프로필이 없습니다.' };
+    }
+
+    const deviceImageIds =
+      this.deviceStatus?.pageImageIds ?? this.deviceInfo?.pageImageIds ?? [];
+    const bakedPageImageIds: Record<number, string | null> = {};
+
+    for (const page of activeProfile.macroSlots ?? []) {
+      const pageIndex = page.slotIndex;
+      const existingDeviceId = deviceImageIds[pageIndex - 1] || null;
+      const baked = await bakePageToRgb565(
+        page,
+        activeProfile.backgroundColor,
+        activeProfile.layout
+      );
+
+      if (baked.hasVisualAsset && baked.imageId && baked.rgb565) {
+        bakedPageImageIds[pageIndex] = baked.imageId;
+        if (existingDeviceId !== baked.imageId) {
+          this.diagnostics.log(
+            LogLevel.INFO,
+            'DeviceManager',
+            `페이지 ${pageIndex} 합성 이미지(${baked.imageId}) 전송 시작 (${baked.chunks.length}청크)`
+          );
+          const upRes = await this.uploadPageImage(
+            {
+              pageIndex,
+              imageId: baked.imageId,
+              totalBytes: baked.rgb565.length,
+              crc32: baked.crc32,
+              chunks: baked.chunks,
+            },
+            onProgress
+          );
+          if (!upRes.ok) {
+            return {
+              ok: false,
+              error: `페이지 ${pageIndex} 이미지 전송 실패 (기존 기기 설정은 보호됨): ${upRes.error ?? '알 수 없는 오류'}`,
+            };
+          }
+        }
+      } else {
+        bakedPageImageIds[pageIndex] = null;
+        if (existingDeviceId) {
+          const clrRes = await this.clearPageImage(pageIndex);
+          if (!clrRes.ok) {
+            this.diagnostics.log(
+              LogLevel.WARN,
+              'DeviceManager',
+              `페이지 ${pageIndex} 기존 배경 제거 응답 경고: ${clrRes.error ?? ''}`
+            );
+          }
+        }
+      }
+    }
+
+    const payload = compileDeviceCompactConfig(config, bakedPageImageIds);
+    return this.applyConfigToDevice(payload);
   }
 
   public async resetDeviceConfig(): Promise<{ ok: boolean; error?: string }> {

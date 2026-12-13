@@ -281,17 +281,25 @@ export function normalizeMacroStep(step: MacroStep): MacroStep {
 }
 
 export function normalizeProfile(profile: ProfileDefinition): ProfileDefinition {
-  const layout = profile.layout || LayoutPreset.RADIAL_6_CENTER;
+  const fallbackLayout = profile.layout || LayoutPreset.RADIAL_6_CENTER;
+  const fallbackBg = profile.backgroundColor || '#0F172A';
   let macroSlots = profile.macroSlots;
   if (!Array.isArray(macroSlots) || macroSlots.length !== 3) {
     const existingButtons = Array.isArray(profile.buttons) ? profile.buttons : undefined;
-    macroSlots = createDefaultMacroSlots(layout, existingButtons);
+    macroSlots = createDefaultMacroSlots(fallbackLayout, existingButtons, fallbackBg);
   } else {
-    macroSlots = macroSlots.map((slot, idx) => ({
-      slotIndex: idx + 1,
-      name: slot.name || `슬롯 ${idx + 1}`,
-      buttons: createButtonsForLayout(layout, slot.buttons),
-    }));
+    macroSlots = macroSlots.map((slot, idx) => {
+      const pageLayout = slot.layout || fallbackLayout;
+      const pageBg = slot.backgroundColor || fallbackBg;
+      return {
+        slotIndex: idx + 1,
+        name: slot.name || `슬롯 ${idx + 1}`,
+        layout: pageLayout,
+        backgroundColor: pageBg,
+        backgroundImage: slot.backgroundImage ?? null,
+        buttons: createButtonsForLayout(pageLayout, slot.buttons),
+      };
+    });
   }
 
   const activeSlotIndex =
@@ -301,14 +309,15 @@ export function normalizeProfile(profile: ProfileDefinition): ProfileDefinition 
       ? profile.activeMacroSlotIndex
       : 1;
 
-  const activeButtons = macroSlots[activeSlotIndex - 1].buttons;
+  const activeSlot = macroSlots[activeSlotIndex - 1];
 
   return {
     ...profile,
-    layout,
+    layout: activeSlot.layout || fallbackLayout,
+    backgroundColor: activeSlot.backgroundColor || fallbackBg,
     macroSlots,
     activeMacroSlotIndex: activeSlotIndex,
-    buttons: activeButtons,
+    buttons: activeSlot.buttons,
   };
 }
 
@@ -351,6 +360,7 @@ export function normalizeLoadedConfig(config: AppConfig): AppConfig {
       macroTestMode: config.preferences?.macroTestMode ?? false,
       slotTransitionMode,
       mouseCursorSpeed: config.preferences?.mouseCursorSpeed ?? 2,
+      backgroundTrayEnabled: config.preferences?.backgroundTrayEnabled ?? true,
     },
   };
 }

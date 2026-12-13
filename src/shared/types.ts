@@ -1,4 +1,4 @@
-export const CONFIG_SCHEMA_VERSION = '2.1.0';
+export const CONFIG_SCHEMA_VERSION = '2.2.0';
 export const PROTOCOL_VERSION = '2.0';
 export const DISPLAY_WIDTH = 360;
 export const DISPLAY_HEIGHT = 360;
@@ -41,6 +41,42 @@ export enum LayoutPreset {
   RADIAL_4_CENTER = 'RADIAL_4_CENTER',
   RADIAL_6_CENTER = 'RADIAL_6_CENTER',
   RADIAL_8_CENTER = 'RADIAL_8_CENTER',
+  CUSTOM_ZONES = 'CUSTOM_ZONES',
+}
+
+export type CustomZoneStyle = 'INVISIBLE' | 'OUTLINE' | 'TINTED' | 'SOLID';
+
+export interface CustomZoneRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ButtonIconOverlay {
+  /** Transparent PNG/WebP data URL placed over this button or custom zone */
+  dataUrl: string;
+  /** Relative scale multiplier (0.2 - 2.0, default 0.72) */
+  scale: number;
+  /** Fine horizontal offset in 360x360 display pixels (-60 .. 60) */
+  offsetX: number;
+  /** Fine vertical offset in 360x360 display pixels (-60 .. 60) */
+  offsetY: number;
+  /** Opacity (0.1 - 1.0, default 1.0) */
+  opacity?: number;
+}
+
+export interface BackgroundImageAsset {
+  /** Deterministic content hash ID used to skip redundant USB uploads */
+  imageId: string;
+  /** Cropped 360x360 PNG/WebP data URL stored in PC config & export packages */
+  dataUrl: string;
+  /** Optional crop/pan metadata for re-editing */
+  fit?: {
+    scale: number;
+    offsetX: number;
+    offsetY: number;
+  };
 }
 
 export enum ConnectionState {
@@ -63,6 +99,11 @@ export enum ProtocolCommand {
   ERROR = 'ERROR',
   /** Device-to-PC notification when a PC_AGENT macro button is pressed on the touchscreen */
   MACRO_EVENT = 'MACRO_EVENT',
+  /** Chunked atomic background image transfer commands (360x360 RGB565 per page) */
+  IMAGE_UPLOAD_BEGIN = 'IMAGE_UPLOAD_BEGIN',
+  IMAGE_UPLOAD_CHUNK = 'IMAGE_UPLOAD_CHUNK',
+  IMAGE_UPLOAD_END = 'IMAGE_UPLOAD_END',
+  IMAGE_CLEAR = 'IMAGE_CLEAR',
 }
 
 export enum LogLevel {
@@ -108,7 +149,7 @@ export interface MacroDefinition {
 }
 
 export interface CircularButtonConfig {
-  /** Slot index 0 = center, 1..N = outer radial sectors clockwise from top */
+  /** Slot index 0 = center, 1..N = outer radial sectors or custom zone indices */
   slotIndex: number;
   id: string;
   label: string;
@@ -116,6 +157,16 @@ export interface CircularButtonConfig {
   accentColor: string;
   macroId: string | null;
   enabled: boolean;
+  /** Custom rectangular touch hitbox on 360x360 display (used when layout === CUSTOM_ZONES) */
+  rect?: CustomZoneRect;
+  /** Visual rendering mode on device for CUSTOM_ZONES (default: 'INVISIBLE') */
+  zoneStyle?: CustomZoneStyle;
+  /** Whether to show border glow feedback on touch (default: true, individually toggleable) */
+  touchFeedbackEnabled?: boolean;
+  /** Whether to render text label on device in CUSTOM_ZONES */
+  showLabel?: boolean;
+  /** Optional transparent PNG icon placed over this button/zone */
+  icon?: ButtonIconOverlay | null;
 }
 
 export enum SlotTransitionMode {
@@ -126,6 +177,12 @@ export enum SlotTransitionMode {
 export interface MacroSlotPage {
   slotIndex: number; // 1, 2, 3
   name: string;
+  /** Per-page layout (independent across pages 1..3) */
+  layout?: LayoutPreset;
+  /** Per-page background color */
+  backgroundColor?: string;
+  /** Per-page 360x360 background image */
+  backgroundImage?: BackgroundImageAsset | null;
   buttons: CircularButtonConfig[];
 }
 
@@ -189,9 +246,39 @@ export interface AppConfig {
     macroTestMode: boolean;
     slotTransitionMode: SlotTransitionMode;
     mouseCursorSpeed: number;
+    /** Keep lightweight Windows system tray running when window is closed so PC_AGENT/LAUNCH_APP macros keep working */
+    backgroundTrayEnabled?: boolean;
   };
   lastModifiedAt: string;
   lastAppliedToDeviceAt: string | null;
+}
+
+export interface DeviceCompactButton {
+  slot: number;
+  label: string;
+  color: string;
+  enabled: boolean;
+  macroId: string | null;
+  mode: MacroExecutionMode;
+  rect?: CustomZoneRect;
+  style?: CustomZoneStyle;
+  touchFeedback?: boolean;
+  showLabel?: boolean;
+  steps: Array<{
+    t: 'TAP' | 'COMBO' | 'DELAY';
+    hid?: number;
+    mod?: number;
+    ms?: number;
+  }>;
+}
+
+export interface DeviceCompactPage {
+  slotIndex: number; // 1, 2, 3
+  name: string;
+  layout: LayoutPreset;
+  backgroundColor: string;
+  backgroundImageId: string | null;
+  buttons: DeviceCompactButton[];
 }
 
 /** Compact payload transferred to ESP32-S3 LittleFS/NVS storage */
@@ -199,24 +286,35 @@ export interface DeviceCompactConfig {
   schemaVersion: string;
   profileId: string;
   profileName: string;
+  /** Active page layout (maintained for backward compatibility) */
   layout: LayoutPreset;
   backgroundColor: string;
+  backgroundImageId?: string | null;
+  activePageIndex?: number;
+  slotTransitionMode?: SlotTransitionMode;
   testMode?: boolean;
   mouseCursorSpeed?: number;
-  buttons: Array<{
-    slot: number;
-    label: string;
-    color: string;
-    enabled: boolean;
-    macroId: string | null;
-    mode: MacroExecutionMode;
-    steps: Array<{
-      t: 'TAP' | 'COMBO' | 'DELAY';
-      hid?: number;
-      mod?: number;
-      ms?: number;
-    }>;
-  }>;
+  /** Active page buttons (maintained for backward compatibility) */
+  buttons: DeviceCompactButton[];
+  /** Full multi-page configuration (1..3) for standalone swipe & execution on ESP32-S3 */
+  pages?: DeviceCompactPage[];
+}
+
+export interface ImageUploadProgressEvent {
+  pageIndex: number;
+  sentChunks: number;
+  totalChunks: number;
+  percent: number;
+  stage: 'PREPARING' | 'UPLOADING' | 'VERIFYING' | 'DONE' | 'ERROR';
+  message?: string;
+}
+
+export interface PageImageUploadPayload {
+  pageIndex: number; // 1, 2, 3
+  imageId: string;
+  totalBytes: number;
+  crc32: number;
+  chunks: string[];
 }
 
 export interface UsbPortCandidate {
@@ -242,6 +340,8 @@ export interface DeviceInfo {
   hidSupported: boolean;
   storageType: string;
   hardwareVerified: boolean;
+  pageImageIds?: string[];
+  activePageIndex?: number;
 }
 
 export interface DeviceStatus {
@@ -256,6 +356,8 @@ export interface DeviceStatus {
   freePsramBytes: number;
   lastErrorCode: string | null;
   testMode?: boolean;
+  activePageIndex?: number;
+  pageImageIds?: string[];
 }
 
 export interface ProtocolErrorPayload {
@@ -401,7 +503,13 @@ export interface RoundMacroDesktopAPI {
     applyConfig: (payload: DeviceCompactConfig) => Promise<{ ok: boolean; error?: string }>;
     getDeviceConfig: () => Promise<{ ok: boolean; config?: DeviceCompactConfig; error?: string }>;
     resetDeviceConfig: () => Promise<{ ok: boolean; error?: string }>;
+    uploadPageImage: (payload: PageImageUploadPayload) => Promise<{ ok: boolean; error?: string }>;
+    clearPageImage: (pageIndex: number) => Promise<{ ok: boolean; error?: string }>;
+    onImageUploadProgress: (callback: (event: ImageUploadProgressEvent) => void) => () => void;
     onConnectionEvent: (callback: (event: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event'; payload?: unknown }) => void) => () => void;
+  };
+  app?: {
+    setBackgroundTrayEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;
   };
   config: {
     load: () => Promise<{ ok: boolean; config?: AppConfig; error?: string }>;

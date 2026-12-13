@@ -13,7 +13,24 @@ static Arduino_GFX* s_gfx = nullptr;
 static int getOuterCount(const String& layout) {
   if (layout == "RADIAL_4_CENTER") return 4;
   if (layout == "RADIAL_8_CENTER") return 8;
+  if (layout == "CUSTOM_ZONES") return 0;
   return 6;
+}
+
+uint16_t DisplayManager::blendRgb565(uint16_t bg, uint16_t fg, uint8_t alpha) {
+  uint8_t inv = 255 - alpha;
+  uint8_t br = (bg >> 11) & 0x1F;
+  uint8_t bgG = (bg >> 5) & 0x3F;
+  uint8_t bb = bg & 0x1F;
+
+  uint8_t fr = (fg >> 11) & 0x1F;
+  uint8_t fgG = (fg >> 5) & 0x3F;
+  uint8_t fb = fg & 0x1F;
+
+  uint8_t r = static_cast<uint8_t>((br * inv + fr * alpha) / 255);
+  uint8_t g = static_cast<uint8_t>((bgG * inv + fgG * alpha) / 255);
+  uint8_t b = static_cast<uint8_t>((bb * inv + fb * alpha) / 255);
+  return static_cast<uint16_t>((r << 11) | (g << 5) | b);
 }
 
 bool DisplayManager::begin() {
@@ -51,67 +68,152 @@ bool DisplayManager::begin() {
 #endif
 }
 
-void DisplayManager::render(const FirmwareDeviceConfig& config, int activePressedSlot) {
+void DisplayManager::render(
+    const FirmwareDeviceConfig& config,
+    const ImageManager* imageMgr,
+    int activePressedSlot,
+    bool showPageIndicator) {
   _lastPressedSlot = activePressedSlot;
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
 
   const int cx = RMC_DISPLAY_WIDTH / 2;  // 180
   const int cy = RMC_DISPLAY_HEIGHT / 2; // 180
-  const int centerR = 56;
-  const int innerR = 64;
-  const int outerR = 170;
-  const int outerCount = getOuterCount(config.layout);
-  const float sweepDeg = 360.0f / static_cast<float>(outerCount);
-  const float baseStartDeg = -90.0f - (sweepDeg / 2.0f);
+  const uint16_t* bgBuf =
+      (imageMgr && imageMgr->hasPageImage(config.activePageIndex))
+          ? imageMgr->getPageBuffer(config.activePageIndex)
+          : nullptr;
 
-  s_gfx->fillScreen(config.backgroundColor565);
-  s_gfx->drawCircle(cx, cy, 174, config.testMode ? 0xFD20 : 0x31A6);
+  if (bgBuf) {
+    s_gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(bgBuf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+  } else {
+    s_gfx->fillScreen(config.backgroundColor565);
+  }
 
-  // Subtle center 3-tap mouse mode guide ring
-  s_gfx->drawCircle(cx, cy, 46, 0x2965);
-  s_gfx->setTextColor(0x6B4D);
-  s_gfx->setTextSize(1);
-  s_gfx->setCursor(cx - 21, cy - 3);
-  s_gfx->print("3x:MOUSE");
+  if (config.layout == "CUSTOM_ZONES") {
+    // Custom Free-Form Rectangular Zones over background + baked PNG icons
+    for (const auto& btn : config.buttons) {
+      if (!btn.enabled || !btn.hasRect) continue;
 
-  // Draw outer radial sectors as clean circular pads centered along the ring
-  const float padCenterR = (innerR + outerR) / 2.0f;
-  const int padRadius = (outerCount == 8) ? 34 : (outerCount == 6 ? 42 : 48);
+      const bool isPressed = (btn.slotIndex == activePressedSlot);
+      const uint16_t glowColor = config.testMode ? 0xFD20 : (btn.color565 ? btn.color565 : 0x07FF);
 
-  for (const auto& btn : config.buttons) {
-    uint16_t fill = btn.color565;
-    if (btn.slotIndex == activePressedSlot) {
-      fill = config.testMode ? 0xB2A0 : 0x1D5F; // Amber highlight in Test Mode, Blue in normal mode
-    } else if (!btn.enabled) {
-      fill = 0x18C3; // Muted disabled
+      if (btn.zoneStyle == ZONE_STYLE_SOLID) {
+        s_gfx->fillRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, 0xFFFF);
+      } else if (btn.zoneStyle == ZONE_STYLE_TINTED) {
+        if (bgBuf) {
+          // Software alpha-blend 40% tint directly from PSRAM background buffer
+          const int xEnd = min<int>(RMC_DISPLAY_WIDTH, btn.x + btn.w);
+          const int yEnd = min<int>(RMC_DISPLAY_HEIGHT, btn.y + btn.h);
+          for (int yy = max<int>(0, btn.y); yy < yEnd; ++yy) {
+            for (int xx = max<int>(0, btn.x); xx < xEnd; ++xx) {
+              uint16_t px = bgBuf[yy * RMC_DISPLAY_WIDTH + xx];
+              s_gfx->drawPixel(xx, yy, blendRgb565(px, btn.color565, 100));
+            }
+          }
+        }
+        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+      } else if (btn.zoneStyle == ZONE_STYLE_OUTLINE) {
+        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+      }
+      // ZONE_STYLE_INVISIBLE draws nothing when idle
+
+      if (btn.showLabel && btn.label.length() > 0) {
+        s_gfx->setTextColor(0xFFFF);
+        s_gfx->setTextSize(1);
+        int16_t tx = btn.x + (btn.w / 2) - static_cast<int16_t>(btn.label.length() * 3);
+        int16_t ty = btn.y + (btn.h / 2) - 4;
+        s_gfx->setCursor(max<int16_t>(0, tx), max<int16_t>(0, ty));
+        s_gfx->print(btn.label.substring(0, 8));
+      }
+
+      if (isPressed && btn.touchFeedback) {
+        // Crisp 3px border glow feedback on touch
+        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, glowColor);
+        if (btn.w > 4 && btn.h > 4) {
+          s_gfx->drawRoundRect(btn.x + 1, btn.y + 1, btn.w - 2, btn.h - 2, 7, 0xFFFF);
+          s_gfx->drawRoundRect(btn.x + 2, btn.y + 2, btn.w - 4, btn.h - 4, 6, glowColor);
+        }
+      }
+    }
+  } else {
+    // Classic Radial Layouts (4 / 6 / 8 buttons)
+    const int centerR = 56;
+    const int innerR = 64;
+    const int outerR = 170;
+    const int outerCount = getOuterCount(config.layout);
+    const float sweepDeg = 360.0f / static_cast<float>(outerCount);
+    const float baseStartDeg = -90.0f - (sweepDeg / 2.0f);
+
+    if (!bgBuf) {
+      s_gfx->drawCircle(cx, cy, 174, config.testMode ? 0xFD20 : 0x31A6);
+      s_gfx->drawCircle(cx, cy, 46, 0x2965);
+      s_gfx->setTextColor(0x6B4D);
+      s_gfx->setTextSize(1);
+      s_gfx->setCursor(cx - 21, cy - 3);
+      s_gfx->print("3x:MOUSE");
     }
 
-    if (btn.slotIndex == 0) {
-      s_gfx->fillCircle(cx, cy, centerR, fill);
-      s_gfx->drawCircle(cx, cy, centerR, 0x6B4D);
-      s_gfx->setTextColor(0xFFFF);
-      s_gfx->setTextSize(2);
-      int16_t tx = cx - static_cast<int16_t>(btn.label.length() * 6);
-      s_gfx->setCursor(tx, cy - 7);
-      s_gfx->print(btn.label.substring(0, 8));
-    } else if (btn.slotIndex >= 1 && btn.slotIndex <= outerCount) {
-      float midDeg = baseStartDeg + (btn.slotIndex - 1 + 0.5f) * sweepDeg;
-      float rad = midDeg * static_cast<float>(M_PI) / 180.0f;
-      int bx = cx + static_cast<int>(padCenterR * cosf(rad));
-      int by = cy + static_cast<int>(padCenterR * sinf(rad));
+    const float padCenterR = (innerR + outerR) / 2.0f;
+    const int padRadius = (outerCount == 8) ? 34 : (outerCount == 6 ? 42 : 48);
 
-      s_gfx->fillCircle(bx, by, padRadius, fill);
-      s_gfx->drawCircle(bx, by, padRadius, 0x6B4D);
-      s_gfx->setTextColor(0xFFFF);
-      s_gfx->setTextSize(1);
-      int16_t tx = bx - static_cast<int16_t>(btn.label.length() * 3);
-      s_gfx->setCursor(tx, by - 4);
-      s_gfx->print(btn.label.substring(0, 8));
+    for (const auto& btn : config.buttons) {
+      const bool isPressed = (btn.slotIndex == activePressedSlot);
+      uint16_t fill = btn.color565;
+      if (isPressed && btn.touchFeedback) {
+        fill = config.testMode ? 0xB2A0 : 0x1D5F;
+      } else if (!btn.enabled) {
+        fill = 0x18C3;
+      }
+
+      if (btn.slotIndex == 0) {
+        if (!bgBuf) {
+          s_gfx->fillCircle(cx, cy, centerR, fill);
+        }
+        s_gfx->drawCircle(cx, cy, centerR, (isPressed && btn.touchFeedback) ? 0x07FF : 0x6B4D);
+        s_gfx->setTextColor(0xFFFF);
+        s_gfx->setTextSize(2);
+        int16_t tx = cx - static_cast<int16_t>(btn.label.length() * 6);
+        s_gfx->setCursor(tx, cy - 7);
+        s_gfx->print(btn.label.substring(0, 8));
+      } else if (btn.slotIndex >= 1 && btn.slotIndex <= outerCount) {
+        float midDeg = baseStartDeg + (btn.slotIndex - 1 + 0.5f) * sweepDeg;
+        float rad = midDeg * static_cast<float>(M_PI) / 180.0f;
+        int bx = cx + static_cast<int>(padCenterR * cosf(rad));
+        int by = cy + static_cast<int>(padCenterR * sinf(rad));
+
+        if (!bgBuf) {
+          s_gfx->fillCircle(bx, by, padRadius, fill);
+          s_gfx->drawCircle(bx, by, padRadius, 0x6B4D);
+          s_gfx->setTextColor(0xFFFF);
+          s_gfx->setTextSize(1);
+          int16_t tx = bx - static_cast<int16_t>(btn.label.length() * 3);
+          s_gfx->setCursor(tx, by - 4);
+          s_gfx->print(btn.label.substring(0, 8));
+        } else if (isPressed && btn.touchFeedback) {
+          s_gfx->drawCircle(bx, by, padRadius, 0x07FF);
+          s_gfx->drawCircle(bx, by, padRadius - 1, 0xFFFF);
+        }
+      }
+    }
+  }
+
+  // Brief bottom page indicator dots after swipe page switch
+  if (showPageIndicator && config.pages.size() > 1) {
+    const int count = static_cast<int>(config.pages.size());
+    const int spacing = 14;
+    const int startX = cx - ((count - 1) * spacing) / 2;
+    const int dotY = 340;
+    for (int i = 0; i < count; ++i) {
+      bool active = (i + 1 == config.activePageIndex);
+      s_gfx->fillCircle(startX + i * spacing, dotY, active ? 4 : 3, active ? 0x07FF : 0x6B4D);
     }
   }
 #else
   (void)config;
+  (void)imageMgr;
+  (void)showPageIndicator;
 #endif
 }
 
@@ -123,66 +225,49 @@ void DisplayManager::renderMouseMode(
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
 
-  const int cx = RMC_DISPLAY_WIDTH / 2;  // 180
-  const int cy = RMC_DISPLAY_HEIGHT / 2; // 180
+  const int cx = RMC_DISPLAY_WIDTH / 2;
+  const int cy = RMC_DISPLAY_HEIGHT / 2;
 
-  // Dark obsidian/indigo backdrop with neon cyan (0x07FF) & neon purple (0xA15F) accents
   s_gfx->fillScreen(config.backgroundColor565 ? config.backgroundColor565 : 0x0842);
 
-  // Outer neon bezel ring
-  const uint16_t neonPrimary = config.testMode ? 0xFD20 : 0x07FF; // Amber in testMode, Neon Cyan in normal
-  const uint16_t neonSecondary = 0xA15F;                          // Neon Purple
+  const uint16_t neonPrimary = config.testMode ? 0xFD20 : 0x07FF;
+  const uint16_t neonSecondary = 0xA15F;
   const uint16_t gridDim = 0x2126;
 
   s_gfx->drawCircle(cx, cy, 174, neonPrimary);
   s_gfx->drawCircle(cx, cy, 172, neonSecondary);
   s_gfx->drawCircle(cx, cy, 124, gridDim);
 
-  // Subtle touchpad crosshair lines
   s_gfx->drawFastHLine(24, cy, 312, gridDim);
   s_gfx->drawFastVLine(cx, 24, 312, gridDim);
-
-  // Center 3-tap mode switch zone ring (r = 60)
   s_gfx->drawCircle(cx, cy, 60, neonSecondary);
 
-  // Top mode badge
   s_gfx->setTextColor(neonPrimary);
   s_gfx->setTextSize(2);
   s_gfx->setCursor(cx - 60, 42);
   s_gfx->print("MOUSE MODE");
 
-  // Gesture instructions
   s_gfx->setTextColor(0xBDD7);
   s_gfx->setTextSize(1);
-  s_gfx->setCursor(cx - 66, 68);
-  s_gfx->print("1x:L-CLK  2x:R-CLK  DRAG");
+  s_gfx->setCursor(cx - 72, 68);
+  s_gfx->print("1x:L-CLK 2x:R-CLK DRAG:MV");
 
-  // Center 3x tap return hint
-  s_gfx->setTextColor(0x9CD3);
-  s_gfx->setCursor(cx - 42, cy - 4);
-  s_gfx->print("3x TAP : MACRO");
+  s_gfx->setTextColor(neonSecondary);
+  s_gfx->setCursor(cx - 30, cy - 8);
+  s_gfx->print("3x TAP");
+  s_gfx->setCursor(cx - 33, cy + 4);
+  s_gfx->print("MACRO MODE");
 
-  // Bottom action telemetry
-  if (actionLabel && actionLabel[0] != '\0') {
-    s_gfx->setTextColor(neonPrimary);
+  if (actionLabel) {
+    s_gfx->setTextColor(0xFFFF);
     s_gfx->setTextSize(1);
-    int16_t labelLen = static_cast<int16_t>(strlen(actionLabel));
-    s_gfx->setCursor(cx - (labelLen * 3), 305);
+    int16_t tx = cx - static_cast<int16_t>(strlen(actionLabel) * 3);
+    s_gfx->setCursor(tx, 304);
     s_gfx->print(actionLabel);
   }
 
-  // Clamp and draw live touch cursor indicator
-  float dx = static_cast<float>(cursorX - cx);
-  float dy = static_cast<float>(cursorY - cy);
-  float dist = sqrtf(dx * dx + dy * dy);
-  int16_t drawX = cursorX;
-  int16_t drawY = cursorY;
-  if (dist > 160.0f && dist > 0.0f) {
-    drawX = cx + static_cast<int16_t>((dx / dist) * 160.0f);
-    drawY = cy + static_cast<int16_t>((dy / dist) * 160.0f);
-  }
-  s_gfx->fillCircle(drawX, drawY, 5, neonPrimary);
-  s_gfx->drawCircle(drawX, drawY, 10, neonSecondary);
+  s_gfx->drawCircle(cursorX, cursorY, 10, neonSecondary);
+  s_gfx->fillCircle(cursorX, cursorY, 4, neonPrimary);
 #else
   (void)config;
   (void)cursorX;
@@ -191,7 +276,10 @@ void DisplayManager::renderMouseMode(
 #endif
 }
 
-void DisplayManager::setPressedSlot(const FirmwareDeviceConfig& config, int slotIndex) {
+void DisplayManager::setPressedSlot(
+    const FirmwareDeviceConfig& config,
+    const ImageManager* imageMgr,
+    int slotIndex) {
   if (_lastPressedSlot == slotIndex) return;
-  render(config, slotIndex);
+  render(config, imageMgr, slotIndex, false);
 }

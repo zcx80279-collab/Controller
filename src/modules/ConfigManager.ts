@@ -68,12 +68,18 @@ export class ConfigManager {
         if (!Object.values(LayoutPreset).includes(p.layout)) {
           errors.push(`프로필 "${p.name}"의 레이아웃(${String(p.layout)})이 유효하지 않습니다.`);
         }
-        if (!Array.isArray(p.buttons) || p.buttons.length === 0) {
+        if (!Array.isArray(p.buttons) || (p.layout !== LayoutPreset.CUSTOM_ZONES && p.buttons.length === 0)) {
           errors.push(`프로필 "${p.name}"에 버튼 정의가 없습니다.`);
         }
         if (p.macroSlots !== undefined) {
           if (!Array.isArray(p.macroSlots) || p.macroSlots.length !== 3) {
             errors.push(`프로필 "${p.name}"의 매크로 슬롯 목록은 3개여야 합니다.`);
+          } else {
+            for (const slot of p.macroSlots) {
+              if (slot.layout && !Object.values(LayoutPreset).includes(slot.layout)) {
+                errors.push(`프로필 "${p.name}" 페이지 ${slot.slotIndex}의 레이아웃이 유효하지 않습니다.`);
+              }
+            }
           }
         }
         if (p.activeMacroSlotIndex !== undefined) {

@@ -13,7 +13,7 @@
  */
 
 #define RMC_PROTOCOL_VERSION  "2.0"
-#define RMC_MAX_FRAME_LEN     14336
+#define RMC_MAX_FRAME_LEN     24576
 
 class ProtocolHandler {
 public:

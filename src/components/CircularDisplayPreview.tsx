@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronLeft, ChevronRight, MousePointer2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, EyeOff, MousePointer2, Move, Plus, Pointer } from 'lucide-react';
 import {
+  CustomZoneRect,
   DISPLAY_HEIGHT,
   DISPLAY_RADIUS,
   DISPLAY_WIDTH,
@@ -14,7 +15,9 @@ import {
   CENTER_SWITCH_RADIUS,
   CENTER_X,
   CENTER_Y,
+  clampCustomRect,
   hitTestCircularDisplay,
+  hitTestCustomZones,
   isCenterSwitchZone,
 } from '../shared/geometry';
 import { MacroTestVisualEvent } from '../modules/MacroEngine';
@@ -38,6 +41,8 @@ interface CircularDisplayPreviewProps {
   onCycleMacroSlot: (direction: 'NEXT' | 'PREV') => void;
   isDeviceConnected: boolean;
   mouseCursorSpeed?: number;
+  onUpdateButtonRect?: (slotIndex: number, rect: CustomZoneRect) => void;
+  onAddCustomZone?: (rect?: CustomZoneRect) => void;
 }
 
 type ControllerDisplayMode = 'MACRO' | 'MOUSE';
@@ -122,6 +127,8 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
   onCycleMacroSlot,
   isDeviceConnected,
   mouseCursorSpeed = 2,
+  onUpdateButtonRect,
+  onAddCustomZone,
 }) => {
   const uid = useId().replace(/:/g, '');
   const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number; slot: number | null } | null>(null);
@@ -129,6 +136,15 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
   const [iconOverrides, setIconOverrides] = useState<Record<string, CircularButtonIconId>>(() =>
     loadPreviewIconOverrides()
   );
+  const [customEditMode, setCustomEditMode] = useState<boolean>(true);
+  const [deviceTruePreview, setDeviceTruePreview] = useState<boolean>(false);
+  const zoneDragRef = useRef<{
+    slotIndex: number;
+    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se';
+    startClientX: number;
+    startClientY: number;
+    origRect: CustomZoneRect;
+  } | null>(null);
 
   // Touchpad Mouse Mode state
   const [displayMode, setDisplayMode] = useState<ControllerDisplayMode>('MACRO');
@@ -375,6 +391,19 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
     const withinDistWindow = Math.hypot(pState.downX - tBuf.lastX, pState.downY - tBuf.lastY) <= MULTI_TAP_MAX_DIST_PX;
 
     if (displayMode === 'MACRO') {
+      const currentPageLayout =
+        profile.macroSlots?.find((s) => s.slotIndex === (profile.activeMacroSlotIndex ?? 1))?.layout ??
+        profile.layout;
+
+      if (currentPageLayout === LayoutPreset.CUSTOM_ZONES) {
+        const customSlot = hitTestCustomZones(pState.downX, pState.downY, profile.buttons);
+        if (customSlot !== null) {
+          clearPendingTaps();
+          triggerSlotInteraction(customSlot);
+          return;
+        }
+      }
+
       if (inCenter) {
         if (tBuf.timerId !== null) {
           window.clearTimeout(tBuf.timerId);
@@ -488,6 +517,63 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
   };
 
   const activeMacroSlotIndex = profile.activeMacroSlotIndex ?? 1;
+  const activePage =
+    profile.macroSlots?.find((s) => s.slotIndex === activeMacroSlotIndex) ?? profile.macroSlots?.[0];
+  const activePageLayout = activePage?.layout ?? profile.layout;
+  const isCustomZonesLayout = activePageLayout === LayoutPreset.CUSTOM_ZONES;
+  const pageBgImageUrl = activePage?.backgroundImage?.dataUrl ?? null;
+
+  const startZoneDrag = (
+    e: React.PointerEvent,
+    slotIndex: number,
+    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se',
+    rect: CustomZoneRect
+  ) => {
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    onSelectSlot(slotIndex);
+    zoneDragRef.current = {
+      slotIndex,
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origRect: { ...rect },
+    };
+  };
+
+  const moveZoneDrag = (e: React.PointerEvent) => {
+    const drag = zoneDragRef.current;
+    if (!drag || !onUpdateButtonRect) return;
+    e.stopPropagation();
+    const dx = Math.round(e.clientX - drag.startClientX);
+    const dy = Math.round(e.clientY - drag.startClientY);
+    const r = drag.origRect;
+
+    let next: CustomZoneRect = { ...r };
+    if (drag.mode === 'move') {
+      next = { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h };
+    } else if (drag.mode === 'se') {
+      next = { x: r.x, y: r.y, w: r.w + dx, h: r.h + dy };
+    } else if (drag.mode === 'sw') {
+      const nextW = Math.max(24, r.w - dx);
+      next = { x: r.x + (r.w - nextW), y: r.y, w: nextW, h: r.h + dy };
+    } else if (drag.mode === 'ne') {
+      const nextH = Math.max(24, r.h - dy);
+      next = { x: r.x, y: r.y + (r.h - nextH), w: r.w + dx, h: nextH };
+    } else if (drag.mode === 'nw') {
+      const nextW = Math.max(24, r.w - dx);
+      const nextH = Math.max(24, r.h - dy);
+      next = { x: r.x + (r.w - nextW), y: r.y + (r.h - nextH), w: nextW, h: nextH };
+    }
+    onUpdateButtonRect(drag.slotIndex, clampCustomRect(next));
+  };
+
+  const endZoneDrag = (e: React.PointerEvent) => {
+    if (!zoneDragRef.current) return;
+    e.stopPropagation();
+    zoneDragRef.current = null;
+  };
+
   const selectedButton = profile.buttons.find((b) => b.slotIndex === selectedSlotIndex);
   const selectedMacro = selectedButton?.macroId ? macroMap.get(selectedButton.macroId) : undefined;
   const selectedOverrideKey = `${profile.id}:${activeMacroSlotIndex}:${selectedSlotIndex}`;
@@ -595,6 +681,63 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Custom Zones Editor Toolbar */}
+      {displayMode === 'MACRO' && isCustomZonesLayout && (
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-200 px-3 py-2 rounded-md mb-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCustomEditMode(true)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium transition-colors ${
+                customEditMode
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <Move className="w-3.5 h-3.5" />
+              <span>박스 편집</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomEditMode(false)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium transition-colors ${
+                !customEditMode
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <Pointer className="w-3.5 h-3.5" />
+              <span>터치/스와이프 테스트</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDeviceTruePreview((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded border font-medium transition-colors ${
+                deviceTruePreview
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+              title="투명 네모박스의 편집용 점선을 숨기고 실제 기기 화면 그대로 미리봅니다"
+            >
+              {deviceTruePreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{deviceTruePreview ? '실제 화면' : '가이드 표시'}</span>
+            </button>
+            {onAddCustomZone && (
+              <button
+                type="button"
+                onClick={() => onAddCustomZone()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>박스 추가</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Physical circular smartwatch bezel frame at exact 360x360 logical coordinates */}
       <div
@@ -884,6 +1027,16 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
             />
           </svg>
 
+          {/* Per-Page Custom Background Image Layer (360x360 circular clipped) */}
+          {displayMode === 'MACRO' && pageBgImageUrl && (
+            <img
+              src={pageBgImageUrl}
+              alt="원형 디스플레이 배경"
+              draggable={false}
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+            />
+          )}
+
           {/* MOUSE MODE Overlay HUD (strictly pointer-events-none so it never blocks touch) */}
           {displayMode === 'MOUSE' && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between py-7 px-8 text-center">
@@ -1020,15 +1173,30 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
                     className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 rounded-b-full bg-gradient-to-t from-black/30 to-transparent"
                   />
 
-                  <svg
-                    width={iconSize}
-                    height={iconSize}
-                    viewBox="0 0 32 32"
-                    className="relative z-10 shrink-0 drop-shadow-sm"
-                    aria-hidden="true"
-                  >
-                    {iconDef.renderSvg(iconColor)}
-                  </svg>
+                  {btn.icon?.dataUrl ? (
+                    <img
+                      src={btn.icon.dataUrl}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        width: `${Math.round(sizePx * 0.72 * (btn.icon.scale ?? 0.78))}px`,
+                        height: `${Math.round(sizePx * 0.72 * (btn.icon.scale ?? 0.78))}px`,
+                        transform: `translate(${btn.icon.offsetX ?? 0}px, ${btn.icon.offsetY ?? 0}px)`,
+                        opacity: btn.icon.opacity ?? 1,
+                      }}
+                      className="relative z-10 object-contain pointer-events-none select-none drop-shadow-sm"
+                    />
+                  ) : (
+                    <svg
+                      width={iconSize}
+                      height={iconSize}
+                      viewBox="0 0 32 32"
+                      className="relative z-10 shrink-0 drop-shadow-sm"
+                      aria-hidden="true"
+                    >
+                      {iconDef.renderSvg(iconColor)}
+                    </svg>
+                  )}
 
                   <span
                     className={`relative z-10 font-semibold leading-tight tracking-tight truncate max-w-full ${
@@ -1044,6 +1212,117 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
                     {isSimulating ? 'TEST' : displayLabel}
                   </span>
                 </motion.button>
+              );
+            })}
+
+          {/* Custom Free-Form Rectangular Zones (CUSTOM_ZONES Layout) */}
+          {displayMode === 'MACRO' &&
+            isCustomZonesLayout &&
+            profile.buttons.map((btn) => {
+              if (!btn.rect) return null;
+              const { x, y, w, h } = btn.rect;
+              const isSelected = selectedSlotIndex === btn.slotIndex;
+              const isPressed = pressedSlot === btn.slotIndex;
+              const isSimulating = activeSimulatingSlot === btn.slotIndex;
+              const zoneStyle = btn.zoneStyle ?? 'INVISIBLE';
+              const showGlowOnTouch = btn.touchFeedbackEnabled ?? true;
+              const glowActive = (isPressed || isSimulating) && showGlowOnTouch;
+
+              const bgStyle: React.CSSProperties =
+                zoneStyle === 'SOLID'
+                  ? { backgroundColor: btn.accentColor || '#1E293B' }
+                  : zoneStyle === 'TINTED'
+                    ? { backgroundColor: `${btn.accentColor || '#38BDF8'}55` }
+                    : { backgroundColor: 'transparent' };
+
+              const showHelperOutline = !deviceTruePreview && customEditMode;
+              const borderStyle = glowActive
+                ? `2.5px solid ${isSimulating ? '#F59E0B' : btn.accentColor || '#38BDF8'}`
+                : zoneStyle === 'OUTLINE' || zoneStyle === 'TINTED' || zoneStyle === 'SOLID'
+                  ? `1.5px solid ${btn.accentColor || '#38BDF8'}`
+                  : showHelperOutline
+                    ? isSelected
+                      ? '2px dashed #38BDF8'
+                      : '1.5px dashed rgba(255,255,255,0.55)'
+                    : 'none';
+
+              return (
+                <div
+                  key={btn.id}
+                  onPointerDown={
+                    customEditMode
+                      ? (e) => startZoneDrag(e, btn.slotIndex, 'move', btn.rect!)
+                      : undefined
+                  }
+                  onPointerMove={customEditMode ? moveZoneDrag : undefined}
+                  onPointerUp={customEditMode ? endZoneDrag : undefined}
+                  onClick={
+                    customEditMode
+                      ? (e) => {
+                          e.stopPropagation();
+                          onSelectSlot(btn.slotIndex);
+                        }
+                      : undefined
+                  }
+                  style={{
+                    left: `${x}px`,
+                    top: `${y}px`,
+                    width: `${w}px`,
+                    height: `${h}px`,
+                    ...bgStyle,
+                    border: borderStyle,
+                    boxShadow: glowActive
+                      ? `0 0 14px ${isSimulating ? '#F59E0B' : btn.accentColor || '#38BDF8'}`
+                      : undefined,
+                  }}
+                  className={`absolute rounded-md flex items-center justify-center select-none ${
+                    customEditMode ? 'cursor-move' : 'pointer-events-none'
+                  } ${!btn.enabled ? 'opacity-35' : ''}`}
+                >
+                  {btn.icon?.dataUrl && (
+                    <img
+                      src={btn.icon.dataUrl}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        width: `${Math.round(Math.min(w, h) * (btn.icon.scale ?? 0.78))}px`,
+                        height: `${Math.round(Math.min(w, h) * (btn.icon.scale ?? 0.78))}px`,
+                        transform: `translate(${btn.icon.offsetX ?? 0}px, ${btn.icon.offsetY ?? 0}px)`,
+                        opacity: btn.icon.opacity ?? 1,
+                      }}
+                      className="object-contain pointer-events-none select-none"
+                    />
+                  )}
+
+                  {(btn.showLabel || (showHelperOutline && !btn.icon?.dataUrl)) && (
+                    <span className="pointer-events-none px-1.5 py-0.5 rounded bg-slate-950/65 text-white text-[10px] font-semibold truncate max-w-full">
+                      {btn.shortLabel || btn.label}
+                    </span>
+                  )}
+
+                  {/* 4 Corner Resize Handles in Edit Mode */}
+                  {customEditMode && !deviceTruePreview && isSelected && (
+                    <>
+                      {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                        <div
+                          key={corner}
+                          onPointerDown={(e) => startZoneDrag(e, btn.slotIndex, corner, btn.rect!)}
+                          onPointerMove={moveZoneDrag}
+                          onPointerUp={endZoneDrag}
+                          className={`absolute w-3 h-3 bg-sky-400 border border-white rounded-xs shadow ${
+                            corner === 'nw'
+                              ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                              : corner === 'ne'
+                                ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                                : corner === 'sw'
+                                  ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                                  : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                          }`}
+                        />
+                      ))}
+                    </>
+                  )}
+                </div>
               );
             })}
         </div>

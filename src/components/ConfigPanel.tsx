@@ -8,7 +8,7 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { AppConfig, SlotTransitionMode } from '../shared/types';
+import { AppConfig, ImageUploadProgressEvent, SlotTransitionMode } from '../shared/types';
 import { DisplayManager } from '../modules/DisplayManager';
 
 interface ConfigPanelProps {
@@ -30,6 +30,8 @@ interface ConfigPanelProps {
   onRequestResetDevice: () => void;
   onChangeSlotTransitionMode: (mode: SlotTransitionMode) => void;
   onChangeMouseCursorSpeed: (speed: number) => void;
+  onChangeBackgroundTrayEnabled: (enabled: boolean) => void;
+  imageUploadProgress?: ImageUploadProgressEvent | null;
 }
 
 export const ConfigPanel: React.FC<ConfigPanelProps> = ({
@@ -51,6 +53,8 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
   onRequestResetDevice,
   onChangeSlotTransitionMode,
   onChangeMouseCursorSpeed,
+  onChangeBackgroundTrayEnabled,
+  imageUploadProgress,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -98,6 +102,21 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
   };
 
   const currentTransitionMode = config.preferences?.slotTransitionMode ?? SlotTransitionMode.CIRCULAR;
+  const backgroundTrayEnabled = config.preferences?.backgroundTrayEnabled ?? true;
+
+  const assetSummary = useMemo(() => {
+    let bgCount = 0;
+    let iconCount = 0;
+    for (const p of config.profiles) {
+      for (const slot of p.macroSlots ?? []) {
+        if (slot.backgroundImage?.dataUrl) bgCount += 1;
+        for (const btn of slot.buttons) {
+          if (btn.icon?.dataUrl) iconCount += 1;
+        }
+      }
+    }
+    return { bgCount, iconCount };
+  }, [config.profiles]);
 
   return (
     <div className="space-y-6">
@@ -278,6 +297,30 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
         </div>
       </div>
 
+      {/* Lightweight Background Tray Execution Preference */}
+      <div className="p-5 bg-white border border-slate-200 rounded-md space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              창 닫아도 백그라운드 실행 유지 (독립 트레이 상주)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              설정 창을 닫아도 시스템 트레이에 경량 상주하여 Windows 프로그램 실행(LAUNCH_APP) 매크로가 계속 동작합니다.
+              키보드·마우스 매크로(DEVICE_HID)는 이 앱과 사이버토끼 OS가 모두 종료되어도 기기 단독으로 동작합니다.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={backgroundTrayEnabled}
+              onChange={(e) => onChangeBackgroundTrayEnabled(e.target.checked)}
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>{backgroundTrayEnabled ? '활성' : '비활성'}</span>
+          </label>
+        </div>
+      </div>
+
       {/* Action Sections */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* PC Config Actions */}
@@ -312,32 +355,52 @@ export const ConfigPanel: React.FC<ConfigPanelProps> = ({
             </button>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onExportJson}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>JSON 파일로 내보내기</span>
-            </button>
+          <div className="pt-3 border-t border-slate-200 space-y-2">
+            <div className="text-[11px] text-slate-500">
+              통합 백업 포함 항목: 프로필 {config.profiles.length}개 · 배경 그림 {assetSummary.bgCount}장 · 투명 PNG 아이콘 {assetSummary.iconCount}개 · 매크로 {config.macros.length}개
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onExportJson}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>통합 설정 내보내기 (JSON)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>JSON 파일 가져오기</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json,.json"
-              onChange={handleFileChange}
-              className="hidden"
-            />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>통합 설정 불러오기 (JSON)</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
           </div>
+
+          {imageUploadProgress && imageUploadProgress.stage !== 'DONE' && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-md space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-blue-900 font-medium">
+                <span>{imageUploadProgress.message ?? `페이지 ${imageUploadProgress.pageIndex} 이미지 전송 중`}</span>
+                <span className="font-mono">{imageUploadProgress.percent}%</span>
+              </div>
+              <div className="w-full h-1.5 bg-blue-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all"
+                  style={{ width: `${imageUploadProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Device Sync & Recovery Actions */}

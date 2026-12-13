@@ -1,12 +1,15 @@
 import {
   AppConfig,
+  BackgroundImageAsset,
   CircularButtonConfig,
+  CustomZoneRect,
   LayoutPreset,
   LogLevel,
   ProfileDefinition,
   SlotTransitionMode,
 } from '../shared/types';
 import { createButtonsForLayout, createDefaultMacroSlots } from '../shared/defaults';
+import { clampCustomRect, createDefaultCustomZoneRect } from '../shared/geometry';
 import { DiagnosticsManager } from './DiagnosticsManager';
 
 export class ProfileManager {
@@ -164,6 +167,8 @@ export class ProfileManager {
         return {
           ...p,
           activeMacroSlotIndex: slotIndex,
+          layout: targetSlot.layout ?? p.layout,
+          backgroundColor: targetSlot.backgroundColor ?? p.backgroundColor,
           buttons: targetSlot.buttons,
           updatedAt: now,
         };
@@ -208,22 +213,192 @@ export class ProfileManager {
 
   public changeProfileLayout(config: AppConfig, profileId: string, layout: LayoutPreset): AppConfig {
     const now = new Date().toISOString();
-    this.diagnostics.log(LogLevel.INFO, 'ProfileManager', `프로필 레이아웃 변경: ${layout}`);
+    this.diagnostics.log(LogLevel.INFO, 'ProfileManager', `현재 페이지 레이아웃 변경: ${layout}`);
 
     return {
       ...config,
       profiles: config.profiles.map((p) => {
         if (p.id !== profileId) return p;
-        const updatedSlots = p.macroSlots.map((slot) => ({
-          ...slot,
-          buttons: createButtonsForLayout(layout, slot.buttons),
-        }));
-        const activeSlot = updatedSlots[p.activeMacroSlotIndex - 1] ?? updatedSlots[0];
+        const activeSlotIdx = p.activeMacroSlotIndex;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (slot.slotIndex !== activeSlotIdx) return slot;
+          return {
+            ...slot,
+            layout,
+            buttons: createButtonsForLayout(layout, slot.buttons),
+          };
+        });
+        const activeSlot = updatedSlots[activeSlotIdx - 1] ?? updatedSlots[0];
         return {
           ...p,
           layout,
           macroSlots: updatedSlots,
           buttons: activeSlot.buttons,
+          updatedAt: now,
+        };
+      }),
+      lastModifiedAt: now,
+    };
+  }
+
+  public setPageBackgroundImage(
+    config: AppConfig,
+    profileId: string,
+    backgroundImage: BackgroundImageAsset | null,
+    applyToAllPages = false
+  ): AppConfig {
+    const now = new Date().toISOString();
+    this.diagnostics.log(
+      LogLevel.INFO,
+      'ProfileManager',
+      backgroundImage
+        ? `배경 이미지 설정 (${applyToAllPages ? '전체 페이지' : '현재 페이지'})`
+        : `배경 이미지 제거 (${applyToAllPages ? '전체 페이지' : '현재 페이지'})`
+    );
+
+    return {
+      ...config,
+      profiles: config.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const activeSlotIdx = p.activeMacroSlotIndex;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (!applyToAllPages && slot.slotIndex !== activeSlotIdx) return slot;
+          return {
+            ...slot,
+            backgroundImage,
+          };
+        });
+        return {
+          ...p,
+          macroSlots: updatedSlots,
+          updatedAt: now,
+        };
+      }),
+      lastModifiedAt: now,
+    };
+  }
+
+  public addCustomZoneButton(
+    config: AppConfig,
+    profileId: string,
+    rect?: CustomZoneRect
+  ): { config: AppConfig; createdSlotIndex: number } {
+    const now = new Date().toISOString();
+    const profile = config.profiles.find((p) => p.id === profileId) ?? config.profiles[0];
+    const activeSlotIdx = profile.activeMacroSlotIndex;
+    const activeSlot =
+      profile.macroSlots.find((s) => s.slotIndex === activeSlotIdx) ?? profile.macroSlots[0];
+    const maxSlot = activeSlot.buttons.reduce((acc, b) => Math.max(acc, b.slotIndex), 0);
+    const nextSlotIndex = maxSlot + 1;
+
+    const newButton: CircularButtonConfig = {
+      slotIndex: nextSlotIndex,
+      id: `custom-zone-${Date.now().toString(36)}-${nextSlotIndex}`,
+      label: `영역 ${nextSlotIndex}`,
+      shortLabel: `Z${nextSlotIndex}`,
+      accentColor: '#38BDF8',
+      macroId: null,
+      enabled: true,
+      rect: rect ? clampCustomRect(rect) : createDefaultCustomZoneRect(nextSlotIndex),
+      zoneStyle: 'INVISIBLE',
+      touchFeedbackEnabled: true,
+      showLabel: false,
+      icon: null,
+    };
+
+    this.diagnostics.log(
+      LogLevel.INFO,
+      'ProfileManager',
+      `[슬롯 ${activeSlotIdx}] 커스텀 네모박스 #${nextSlotIndex} 추가`
+    );
+
+    const updatedConfig: AppConfig = {
+      ...config,
+      profiles: config.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (slot.slotIndex !== activeSlotIdx) return slot;
+          return {
+            ...slot,
+            layout: LayoutPreset.CUSTOM_ZONES,
+            buttons: [...slot.buttons, newButton],
+          };
+        });
+        const nextActiveSlot = updatedSlots[activeSlotIdx - 1];
+        return {
+          ...p,
+          layout: LayoutPreset.CUSTOM_ZONES,
+          macroSlots: updatedSlots,
+          buttons: nextActiveSlot.buttons,
+          updatedAt: now,
+        };
+      }),
+      lastModifiedAt: now,
+    };
+
+    return { config: updatedConfig, createdSlotIndex: nextSlotIndex };
+  }
+
+  public duplicateCustomZoneButton(
+    config: AppConfig,
+    profileId: string,
+    slotIndex: number
+  ): { config: AppConfig; createdSlotIndex: number | null } {
+    const profile = config.profiles.find((p) => p.id === profileId);
+    if (!profile) return { config, createdSlotIndex: null };
+    const activeSlot = profile.macroSlots[profile.activeMacroSlotIndex - 1];
+    const source = activeSlot?.buttons.find((b) => b.slotIndex === slotIndex);
+    if (!source) return { config, createdSlotIndex: null };
+
+    const shiftedRect = source.rect
+      ? clampCustomRect({
+          x: source.rect.x + 14,
+          y: source.rect.y + 14,
+          w: source.rect.w,
+          h: source.rect.h,
+        })
+      : undefined;
+
+    const added = this.addCustomZoneButton(config, profileId, shiftedRect);
+    const patched = this.updateButton(added.config, profileId, added.createdSlotIndex, {
+      label: `${source.label} (복사)`,
+      shortLabel: source.shortLabel,
+      accentColor: source.accentColor,
+      macroId: source.macroId,
+      enabled: source.enabled,
+      zoneStyle: source.zoneStyle ?? 'INVISIBLE',
+      touchFeedbackEnabled: source.touchFeedbackEnabled ?? true,
+      showLabel: source.showLabel ?? false,
+      icon: source.icon ? { ...source.icon } : null,
+    });
+    return { config: patched, createdSlotIndex: added.createdSlotIndex };
+  }
+
+  public deleteCustomZoneButton(
+    config: AppConfig,
+    profileId: string,
+    slotIndex: number
+  ): AppConfig {
+    const now = new Date().toISOString();
+    this.diagnostics.log(LogLevel.INFO, 'ProfileManager', `커스텀 네모박스 #${slotIndex} 삭제`);
+
+    return {
+      ...config,
+      profiles: config.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const activeSlotIdx = p.activeMacroSlotIndex;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (slot.slotIndex !== activeSlotIdx) return slot;
+          return {
+            ...slot,
+            buttons: slot.buttons.filter((b) => b.slotIndex !== slotIndex),
+          };
+        });
+        const nextActiveSlot = updatedSlots[activeSlotIdx - 1];
+        return {
+          ...p,
+          macroSlots: updatedSlots,
+          buttons: nextActiveSlot.buttons,
           updatedAt: now,
         };
       }),

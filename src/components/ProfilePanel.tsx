@@ -16,6 +16,7 @@ const LAYOUT_LABEL: Record<LayoutPreset, string> = {
   [LayoutPreset.RADIAL_4_CENTER]: '4방향 원형 (4버튼)',
   [LayoutPreset.RADIAL_6_CENTER]: '6방향 원형 (6버튼)',
   [LayoutPreset.RADIAL_8_CENTER]: '8방향 원형 (8버튼)',
+  [LayoutPreset.CUSTOM_ZONES]: '커스텀 네모박스 (자유 배치)',
 };
 
 export const ProfilePanel: React.FC<ProfilePanelProps> = ({

@@ -1,15 +1,22 @@
 import {
   AppConfig,
+  CircularButtonConfig,
+  DeviceCompactButton,
   DeviceCompactConfig,
+  DeviceCompactPage,
+  LayoutPreset,
+  MacroDefinition,
   MacroExecutionMode,
   MacroStepType,
   PROTOCOL_VERSION,
   ProtocolCommand,
   ProtocolErrorPayload,
   ProtocolMessage,
+  SlotTransitionMode,
 } from './types';
 import { getKeySpec, modifiersToHidMask } from './keycodes';
 import { macroHasLaunchApp } from './programLaunch';
+import { clampCustomRect } from './geometry';
 
 /**
  * Framing specification (Protocol V2):
@@ -23,7 +30,7 @@ import { macroHasLaunchApp } from './programLaunch';
  * - Newline '\n' terminates each frame; partial chunks are buffered across USB CDC reads.
  */
 
-export const MAX_FRAME_BYTES = 16384;
+export const MAX_FRAME_BYTES = 24576;
 
 export function crc16Ccitt(input: string): number {
   let crc = 0xffff;
@@ -187,72 +194,117 @@ export class ProtocolStreamParser {
   }
 }
 
+function compileCompactButton(
+  btn: CircularButtonConfig,
+  layout: LayoutPreset,
+  macroMap: Map<string, MacroDefinition>
+): DeviceCompactButton {
+  const macro = btn.macroId ? macroMap.get(btn.macroId) : undefined;
+  const containsLaunchApp = macro ? macroHasLaunchApp(macro) : false;
+
+  // Windows program launch macros MUST run exclusively on PC_AGENT.
+  // Never transmit Windows paths, arguments, or working directories to ESP32-S3.
+  const compiledMode = !macro
+    ? MacroExecutionMode.DEVICE_HID
+    : containsLaunchApp
+      ? MacroExecutionMode.PC_AGENT
+      : macro.executionMode;
+
+  const compiledSteps =
+    macro && !containsLaunchApp
+      ? macro.steps
+          .filter((step) => step.type !== MacroStepType.LAUNCH_APP)
+          .map((step) => {
+            if (step.type === MacroStepType.DELAY) {
+              return {
+                t: 'DELAY' as const,
+                ms: Math.min(10000, Math.max(10, step.delayMs ?? 50)),
+              };
+            }
+            const spec = getKeySpec(step.key);
+            if (step.type === MacroStepType.KEY_COMBO) {
+              return {
+                t: 'COMBO' as const,
+                hid: spec?.hidUsageId ?? 0,
+                mod: modifiersToHidMask(step.modifiers),
+              };
+            }
+            return {
+              t: 'TAP' as const,
+              hid: spec?.hidUsageId ?? 0,
+              mod: 0,
+            };
+          })
+      : [];
+
+  return {
+    slot: btn.slotIndex,
+    label: btn.shortLabel || btn.label,
+    color: btn.accentColor,
+    enabled: btn.enabled,
+    macroId: macro ? macro.id : null,
+    mode: compiledMode,
+    ...(layout === LayoutPreset.CUSTOM_ZONES && btn.rect
+      ? {
+          rect: clampCustomRect(btn.rect),
+          style: btn.zoneStyle ?? 'INVISIBLE',
+          touchFeedback: btn.touchFeedbackEnabled ?? true,
+          showLabel: btn.showLabel ?? false,
+        }
+      : {
+          touchFeedback: btn.touchFeedbackEnabled ?? true,
+        }),
+    steps: compiledSteps,
+  };
+}
+
 /**
- * Compiles the active profile + bound macros into a compact deterministic payload
- * suitable for ESP32-S3 LittleFS/NVS storage and fast rendering/execution.
+ * Compiles the active profile (all 3 pages) + bound macros into a compact deterministic payload
+ * suitable for ESP32-S3 LittleFS/NVS storage and standalone swipe/execution.
  */
-export function compileDeviceCompactConfig(config: AppConfig): DeviceCompactConfig {
+export function compileDeviceCompactConfig(
+  config: AppConfig,
+  bakedPageImageIds?: Record<number, string | null>
+): DeviceCompactConfig {
   const activeProfile =
     config.profiles.find((p) => p.id === config.activeProfileId) ?? config.profiles[0];
 
   const macroMap = new Map(config.macros.map((m) => [m.id, m]));
+  const activePageIndex = activeProfile.activeMacroSlotIndex || 1;
+
+  const pages: DeviceCompactPage[] = (activeProfile.macroSlots ?? []).map((slot) => {
+    const pageLayout = slot.layout || activeProfile.layout;
+    const pageBgColor = slot.backgroundColor || activeProfile.backgroundColor;
+    const imageId =
+      bakedPageImageIds && slot.slotIndex in bakedPageImageIds
+        ? bakedPageImageIds[slot.slotIndex]
+        : slot.backgroundImage?.imageId ?? null;
+
+    return {
+      slotIndex: slot.slotIndex,
+      name: slot.name,
+      layout: pageLayout,
+      backgroundColor: pageBgColor,
+      backgroundImageId: imageId,
+      buttons: slot.buttons.map((btn) => compileCompactButton(btn, pageLayout, macroMap)),
+    };
+  });
+
+  const activePage =
+    pages.find((p) => p.slotIndex === activePageIndex) ?? pages[0];
 
   return {
     schemaVersion: config.schemaVersion,
     profileId: activeProfile.id,
     profileName: activeProfile.name,
-    layout: activeProfile.layout,
-    backgroundColor: activeProfile.backgroundColor,
+    layout: activePage?.layout ?? activeProfile.layout,
+    backgroundColor: activePage?.backgroundColor ?? activeProfile.backgroundColor,
+    backgroundImageId: activePage?.backgroundImageId ?? null,
+    activePageIndex,
+    slotTransitionMode: config.preferences?.slotTransitionMode ?? SlotTransitionMode.CIRCULAR,
     testMode: Boolean(config.preferences?.macroTestMode),
     mouseCursorSpeed: config.preferences?.mouseCursorSpeed ?? 2,
-    buttons: activeProfile.buttons.map((btn) => {
-      const macro = btn.macroId ? macroMap.get(btn.macroId) : undefined;
-      const containsLaunchApp = macro ? macroHasLaunchApp(macro) : false;
-
-      // Windows program launch macros MUST run exclusively on PC_AGENT.
-      // Never transmit Windows paths, arguments, or working directories to ESP32-S3.
-      const compiledMode = !macro
-        ? MacroExecutionMode.DEVICE_HID
-        : containsLaunchApp
-          ? MacroExecutionMode.PC_AGENT
-          : macro.executionMode;
-
-      const compiledSteps =
-        macro && !containsLaunchApp
-          ? macro.steps
-              .filter((step) => step.type !== MacroStepType.LAUNCH_APP)
-              .map((step) => {
-                if (step.type === MacroStepType.DELAY) {
-                  return {
-                    t: 'DELAY' as const,
-                    ms: Math.min(10000, Math.max(10, step.delayMs ?? 50)),
-                  };
-                }
-                const spec = getKeySpec(step.key);
-                if (step.type === MacroStepType.KEY_COMBO) {
-                  return {
-                    t: 'COMBO' as const,
-                    hid: spec?.hidUsageId ?? 0,
-                    mod: modifiersToHidMask(step.modifiers),
-                  };
-                }
-                return {
-                  t: 'TAP' as const,
-                  hid: spec?.hidUsageId ?? 0,
-                  mod: 0,
-                };
-              })
-          : [];
-
-      return {
-        slot: btn.slotIndex,
-        label: btn.shortLabel || btn.label,
-        color: btn.accentColor,
-        enabled: btn.enabled,
-        macroId: macro ? macro.id : null,
-        mode: compiledMode,
-        steps: compiledSteps,
-      };
-    }),
+    buttons: activePage?.buttons ?? [],
+    pages,
   };
 }

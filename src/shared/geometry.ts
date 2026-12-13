@@ -1,10 +1,18 @@
-import { DISPLAY_HEIGHT, DISPLAY_RADIUS, DISPLAY_WIDTH, LayoutPreset } from './types';
+import {
+  CircularButtonConfig,
+  CustomZoneRect,
+  DISPLAY_HEIGHT,
+  DISPLAY_RADIUS,
+  DISPLAY_WIDTH,
+  LayoutPreset,
+} from './types';
 
 export const CENTER_X = DISPLAY_WIDTH / 2; // 180
 export const CENTER_Y = DISPLAY_HEIGHT / 2; // 180
 export const CENTER_BUTTON_RADIUS = 56;
 export const INNER_RING_RADIUS = 64;
 export const OUTER_RING_RADIUS = 170;
+export const MIN_CUSTOM_ZONE_SIZE = 24;
 
 export interface ButtonSlotGeometry {
   slotIndex: number;
@@ -30,10 +38,57 @@ export function getOuterSlotCount(layout: LayoutPreset): number {
       return 4;
     case LayoutPreset.RADIAL_8_CENTER:
       return 8;
+    case LayoutPreset.CUSTOM_ZONES:
+      return 0;
     case LayoutPreset.RADIAL_6_CENTER:
     default:
       return 6;
   }
+}
+
+export function clampCustomRect(rect: CustomZoneRect): CustomZoneRect {
+  const w = Math.round(Math.min(DISPLAY_WIDTH, Math.max(MIN_CUSTOM_ZONE_SIZE, rect.w)));
+  const h = Math.round(Math.min(DISPLAY_HEIGHT, Math.max(MIN_CUSTOM_ZONE_SIZE, rect.h)));
+  const x = Math.round(Math.min(DISPLAY_WIDTH - w, Math.max(0, rect.x)));
+  const y = Math.round(Math.min(DISPLAY_HEIGHT - h, Math.max(0, rect.y)));
+  return { x, y, w, h };
+}
+
+export function createDefaultCustomZoneRect(index: number): CustomZoneRect {
+  // Stagger newly created boxes neatly near the center of the 360x360 display
+  const offset = ((index - 1) % 5) * 14 - 28;
+  return clampCustomRect({
+    x: CENTER_X - 44 + offset,
+    y: CENTER_Y - 34 + offset,
+    w: 88,
+    h: 68,
+  });
+}
+
+/**
+ * Hit-tests a touch coordinate (x, y) against custom rectangular zones on the 360x360 round display.
+ * Iterates in reverse order so top-most (most recently added) zones win on overlap.
+ */
+export function hitTestCustomZones(
+  x: number,
+  y: number,
+  buttons: CircularButtonConfig[]
+): number | null {
+  const dx = x - CENTER_X;
+  const dy = y - CENTER_Y;
+  if (Math.sqrt(dx * dx + dy * dy) > DISPLAY_RADIUS) {
+    return null;
+  }
+
+  for (let i = buttons.length - 1; i >= 0; i--) {
+    const btn = buttons[i];
+    if (!btn.enabled || !btn.rect) continue;
+    const { x: rx, y: ry, w, h } = btn.rect;
+    if (x >= rx && x <= rx + w && y >= ry && y <= ry + h) {
+      return btn.slotIndex;
+    }
+  }
+  return null;
 }
 
 export function getTotalSlotCount(layout: LayoutPreset): number {

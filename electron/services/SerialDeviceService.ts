@@ -3,6 +3,8 @@ import {
   DeviceCompactConfig,
   DeviceInfo,
   DeviceStatus,
+  ImageUploadProgressEvent,
+  PageImageUploadPayload,
   ProtocolCommand,
   ProtocolMessage,
   UsbPortCandidate,
@@ -218,6 +220,111 @@ export class SerialDeviceService {
   public async resetDeviceConfig(): Promise<{ ok: boolean; error?: string }> {
     try {
       await this.sendRequest(ProtocolCommand.RESET_CONFIG, { confirm: true }, 4000);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Transfers a 360x360 RGB565 page image in verified chunks.
+   * Firmware writes to a temporary file and only replaces the active page image
+   * after IMAGE_UPLOAD_END verifies exact length & CRC32, protecting existing data on error.
+   */
+  public async uploadPageImage(
+    payload: PageImageUploadPayload,
+    onProgress?: (evt: ImageUploadProgressEvent) => void
+  ): Promise<{ ok: boolean; error?: string }> {
+    const totalChunks = payload.chunks.length;
+    try {
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: 0,
+        totalChunks,
+        percent: 0,
+        stage: 'PREPARING',
+        message: `페이지 ${payload.pageIndex} 이미지 전송 시작`,
+      });
+
+      await this.sendRequest(
+        ProtocolCommand.IMAGE_UPLOAD_BEGIN,
+        {
+          pageIndex: payload.pageIndex,
+          imageId: payload.imageId,
+          totalBytes: payload.totalBytes,
+          crc32: payload.crc32,
+          totalChunks,
+        },
+        5000
+      );
+
+      for (let i = 0; i < totalChunks; i++) {
+        await this.sendRequest(
+          ProtocolCommand.IMAGE_UPLOAD_CHUNK,
+          {
+            pageIndex: payload.pageIndex,
+            chunkIndex: i,
+            data: payload.chunks[i],
+          },
+          5000
+        );
+        const percent = Math.round(((i + 1) / Math.max(1, totalChunks)) * 95);
+        onProgress?.({
+          pageIndex: payload.pageIndex,
+          sentChunks: i + 1,
+          totalChunks,
+          percent,
+          stage: 'UPLOADING',
+          message: `페이지 ${payload.pageIndex} 전송 중 (${i + 1}/${totalChunks})`,
+        });
+      }
+
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: totalChunks,
+        totalChunks,
+        percent: 98,
+        stage: 'VERIFYING',
+        message: `페이지 ${payload.pageIndex} 무결성(CRC32) 검증 중`,
+      });
+
+      await this.sendRequest(
+        ProtocolCommand.IMAGE_UPLOAD_END,
+        {
+          pageIndex: payload.pageIndex,
+          imageId: payload.imageId,
+          crc32: payload.crc32,
+        },
+        6000
+      );
+
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: totalChunks,
+        totalChunks,
+        percent: 100,
+        stage: 'DONE',
+        message: `페이지 ${payload.pageIndex} 이미지 적용 완료`,
+      });
+
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onProgress?.({
+        pageIndex: payload.pageIndex,
+        sentChunks: 0,
+        totalChunks,
+        percent: 0,
+        stage: 'ERROR',
+        message: `전송 실패 (기존 배경 보호됨): ${msg}`,
+      });
+      return { ok: false, error: msg };
+    }
+  }
+
+  public async clearPageImage(pageIndex: number): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await this.sendRequest(ProtocolCommand.IMAGE_CLEAR, { pageIndex }, 4000);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

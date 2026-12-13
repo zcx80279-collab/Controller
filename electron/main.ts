@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Tray } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -6,6 +6,7 @@ import {
   DeviceCompactConfig,
   MacroDefinition,
   MacroStepType,
+  PageImageUploadPayload,
   ProgramLaunchTestRequest,
 } from '../src/shared/types';
 import {
@@ -28,6 +29,9 @@ import { FirmwareFlashService } from './services/FirmwareFlashService';
 import { FirmwareBuildService } from './services/FirmwareBuildService';
 
 let mainWindow: BrowserWindow | null = null;
+let appTray: Tray | null = null;
+let isQuitting = false;
+let backgroundTrayEnabled = true;
 const deviceService = new SerialDeviceService();
 const macroExecutor = new WindowsMacroExecutor();
 const firmwareFlashService = new FirmwareFlashService(deviceService);
@@ -65,6 +69,72 @@ function isExecutablePathAuthorized(appPath?: string): boolean {
   return getSavedExecutablePaths().has(normalized);
 }
 
+function createTrayIconImage(): Electron.NativeImage {
+  // 16x16 crisp circular blue/cyan icon generated cleanly without external asset dependency
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="14" fill="#0F172A" stroke="#38BDF8" stroke-width="2.5"/>
+    <circle cx="16" cy="16" r="5" fill="#38BDF8"/>
+  </svg>`;
+  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+  return nativeImage.createFromDataURL(dataUrl);
+}
+
+function updateTrayMenu(): void {
+  if (!appTray) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '설정 창 열기',
+      click: () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createMainWindow();
+        }
+      },
+    },
+    {
+      label: '창 닫아도 백그라운드 실행 유지 (프로그램 매크로)',
+      type: 'checkbox',
+      checked: backgroundTrayEnabled,
+      click: (menuItem) => {
+        backgroundTrayEnabled = menuItem.checked;
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '완전 종료',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  appTray.setContextMenu(menu);
+}
+
+function setupSystemTray(): void {
+  if (appTray) return;
+  try {
+    appTray = new Tray(createTrayIconImage());
+    appTray.setToolTip('RoundMacroController V2 (백그라운드 매크로 실행 대기)');
+    appTray.on('double-click', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        createMainWindow();
+      }
+    });
+    updateTrayMenu();
+  } catch {
+    // Headless or restricted environment without tray support
+    appTray = null;
+  }
+}
+
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -92,6 +162,13 @@ function createMainWindow(): void {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && backgroundTrayEnabled && appTray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -150,6 +227,30 @@ function registerIpcHandlers(): void {
       return { ok: false, error: '펌웨어 설치 진행 중에는 기기 초기화를 실행할 수 없습니다.' };
     }
     return deviceService.resetDeviceConfig();
+  });
+
+  ipcMain.handle('rmc:device:uploadPageImage', async (_evt, payload: PageImageUploadPayload) => {
+    if (firmwareFlashService.isFlashing()) {
+      return { ok: false, error: '펌웨어 설치 진행 중에는 이미지 전송이 중지됩니다.' };
+    }
+    return deviceService.uploadPageImage(payload, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('rmc:device:imageUploadProgress', progress);
+      }
+    });
+  });
+
+  ipcMain.handle('rmc:device:clearPageImage', async (_evt, pageIndex: number) => {
+    if (firmwareFlashService.isFlashing()) {
+      return { ok: false, error: '펌웨어 설치 진행 중에는 이미지 삭제가 중지됩니다.' };
+    }
+    return deviceService.clearPageImage(pageIndex);
+  });
+
+  ipcMain.handle('rmc:app:setBackgroundTrayEnabled', async (_evt, enabled: boolean) => {
+    backgroundTrayEnabled = Boolean(enabled);
+    updateTrayMenu();
+    return { ok: true };
   });
 
   // --- ConfigManager IPC ---
@@ -524,17 +625,35 @@ if (!gotSingleInstanceLock) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
+    } else {
+      createMainWindow();
     }
+  });
+
+  app.on('before-quit', async () => {
+    isQuitting = true;
+    await deviceService.disconnect();
   });
 
   app.whenReady().then(() => {
     configStore = new FileConfigStore(app.getPath('userData'));
+    try {
+      const loaded = configStore.load();
+      backgroundTrayEnabled = loaded.config?.preferences?.backgroundTrayEnabled ?? true;
+    } catch {
+      backgroundTrayEnabled = true;
+    }
     registerIpcHandlers();
+    setupSystemTray();
     createMainWindow();
   });
 
   app.on('window-all-closed', async () => {
+    if (!isQuitting && backgroundTrayEnabled && appTray) {
+      return;
+    }
     await deviceService.disconnect();
     if (process.platform !== 'darwin') {
       app.quit();

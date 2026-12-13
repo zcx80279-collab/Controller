@@ -13,6 +13,8 @@ import {
   AppConfig,
   CircularButtonConfig,
   ConnectionState,
+  CustomZoneRect,
+  ImageUploadProgressEvent,
   LayoutPreset,
   LogLevel,
   MacroDefinition,
@@ -38,6 +40,7 @@ import { ConfigPanel } from './components/ConfigPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
 import { UpdateModal } from './components/UpdateModal';
+import { BackgroundImageModal } from './components/BackgroundImageModal';
 
 type NavSection = 'preview' | 'presets' | 'device' | 'macros' | 'profiles' | 'config' | 'diagnostics';
 
@@ -300,7 +303,13 @@ export function App() {
 
   const selectedButton =
     activeProfile.buttons.find((b) => b.slotIndex === selectedSlotIndex) ??
-    activeProfile.buttons[0];
+    activeProfile.buttons[0] ??
+    null;
+  const activeSlotPage =
+    activeProfile.macroSlots?.find((s) => s.slotIndex === (activeProfile.activeMacroSlotIndex ?? 1)) ??
+    activeProfile.macroSlots?.[0];
+  const [bgModalOpen, setBgModalOpen] = useState(false);
+  const [imageUploadProgress, setImageUploadProgress] = useState<ImageUploadProgressEvent | null>(null);
 
   const isDeviceConnected = deviceSnapshot.connectionState === ConnectionState.CONNECTED;
   const isFlashing = deviceSnapshot.isFlashing;
@@ -390,7 +399,10 @@ export function App() {
       showToast('err', err);
       return { ok: false, error: err };
     }
-    const res = await deviceManager.applyConfigToDevice(compiled.payload);
+    setImageUploadProgress(null);
+    const res = await deviceManager.syncProfileImagesAndConfig(config, (evt) => {
+      setImageUploadProgress(evt);
+    });
     if (res.ok) {
       const next: AppConfig = {
         ...config,
@@ -399,7 +411,8 @@ export function App() {
       setConfig(next);
       await configManager.save(next);
       setHasUnsavedChanges(false);
-      showToast('ok', `프로필 "${activeProfile.name}"을 기기에 적용했습니다.`);
+      setImageUploadProgress(null);
+      showToast('ok', `프로필 "${activeProfile.name}"(배경·레이아웃·매크로)을 기기에 적용했습니다.`);
     } else {
       showToast('err', res.error ?? '기기 적용 실패');
     }
@@ -705,6 +718,16 @@ export function App() {
                       }}
                       isDeviceConnected={isDeviceConnected}
                       mouseCursorSpeed={config.preferences?.mouseCursorSpeed ?? 2}
+                      onUpdateButtonRect={(slotIdx: number, rect: CustomZoneRect) =>
+                        mutateConfig(
+                          profileManager.updateButton(config, activeProfile.id, slotIdx, { rect })
+                        )
+                      }
+                      onAddCustomZone={(rect?: CustomZoneRect) => {
+                        const added = profileManager.addCustomZoneButton(config, activeProfile.id, rect);
+                        mutateConfig(added.config);
+                        setSelectedSlotIndex(added.createdSlotIndex);
+                      }}
                     />
                   </div>
 
@@ -736,6 +759,27 @@ export function App() {
                       onJumpToMacroEditor={() => setActiveNav('macros')}
                       onCopySlot={handleCopySlot}
                       onPasteSlot={handlePasteSlot}
+                      onOpenBackgroundModal={() => setBgModalOpen(true)}
+                      onClearBackgroundImage={() =>
+                        mutateConfig(
+                          profileManager.setPageBackgroundImage(config, activeProfile.id, null, false)
+                        )
+                      }
+                      onAddCustomZone={() => {
+                        const added = profileManager.addCustomZoneButton(config, activeProfile.id);
+                        mutateConfig(added.config);
+                        setSelectedSlotIndex(added.createdSlotIndex);
+                      }}
+                      onDuplicateCustomZone={(slotIdx: number) => {
+                        const dup = profileManager.duplicateCustomZoneButton(config, activeProfile.id, slotIdx);
+                        mutateConfig(dup.config);
+                        if (dup.createdSlotIndex !== null) setSelectedSlotIndex(dup.createdSlotIndex);
+                      }}
+                      onDeleteCustomZone={(slotIdx: number) =>
+                        mutateConfig(
+                          profileManager.deleteCustomZoneButton(config, activeProfile.id, slotIdx)
+                        )
+                      }
                     />
                   </div>
                 </div>
@@ -888,7 +932,7 @@ export function App() {
                       macroId
                     )
                   );
-                  showToast('ok', `슬롯 ${selectedSlotIndex}(${selectedButton.label})에 매크로를 연결했습니다.`);
+                  showToast('ok', `슬롯 ${selectedSlotIndex}(${selectedButton?.label ?? '선택 영역'})에 매크로를 연결했습니다.`);
                 }}
                 onTestMacro={(macro) => macroEngine.executeMacroOnPc(macro)}
               />
@@ -969,6 +1013,17 @@ export function App() {
                     },
                   })
                 }
+                onChangeBackgroundTrayEnabled={(enabled) => {
+                  mutateConfig({
+                    ...config,
+                    preferences: {
+                      ...config.preferences,
+                      backgroundTrayEnabled: enabled,
+                    },
+                  });
+                  void window.roundMacroAPI?.app?.setBackgroundTrayEnabled(enabled);
+                }}
+                imageUploadProgress={imageUploadProgress}
               />
             )}
 
@@ -1003,6 +1058,25 @@ export function App() {
         latestVersion={latestVersion}
         release={latestRelease}
         onClose={() => setUpdateModalOpen(false)}
+      />
+
+      {/* Per-Page Background Image Crop & Fit Modal */}
+      <BackgroundImageModal
+        isOpen={bgModalOpen}
+        pageName={`페이지 ${activeProfile.activeMacroSlotIndex ?? 1}`}
+        currentImage={activeSlotPage?.backgroundImage ?? null}
+        onClose={() => setBgModalOpen(false)}
+        onApply={(asset, applyToAll) => {
+          mutateConfig(
+            profileManager.setPageBackgroundImage(config, activeProfile.id, asset, applyToAll)
+          );
+          showToast(
+            'ok',
+            asset
+              ? `배경 그림을 적용했습니다 (${applyToAll ? '전체 페이지' : `페이지 ${activeProfile.activeMacroSlotIndex ?? 1}`}).`
+              : '배경 그림을 제거했습니다.'
+          );
+        }}
       />
     </div>
   );

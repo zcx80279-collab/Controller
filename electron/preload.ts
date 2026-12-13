@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AppConfig,
   DeviceCompactConfig,
+  ImageUploadProgressEvent,
   MacroDefinition,
+  PageImageUploadPayload,
   ProgramLaunchTestRequest,
   RoundMacroDesktopAPI,
 } from '../src/shared/types';
@@ -35,6 +37,22 @@ const api: RoundMacroDesktopAPI = {
       ipcRenderer.invoke('rmc:device:applyConfig', payload),
     getDeviceConfig: () => ipcRenderer.invoke('rmc:device:getDeviceConfig'),
     resetDeviceConfig: () => ipcRenderer.invoke('rmc:device:resetDeviceConfig'),
+    uploadPageImage: (payload: PageImageUploadPayload) =>
+      ipcRenderer.invoke('rmc:device:uploadPageImage', payload),
+    clearPageImage: (pageIndex: number) =>
+      ipcRenderer.invoke('rmc:device:clearPageImage', pageIndex),
+    onImageUploadProgress: (callback: (event: ImageUploadProgressEvent) => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        data: ImageUploadProgressEvent
+      ) => {
+        callback(data);
+      };
+      ipcRenderer.on('rmc:device:imageUploadProgress', listener);
+      return () => {
+        ipcRenderer.removeListener('rmc:device:imageUploadProgress', listener);
+      };
+    },
     onConnectionEvent: (callback) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
@@ -105,6 +123,10 @@ const api: RoundMacroDesktopAPI = {
         ipcRenderer.removeListener('rmc:firmware:buildProgress', listener);
       };
     },
+  },
+  app: {
+    setBackgroundTrayEnabled: (enabled: boolean) =>
+      ipcRenderer.invoke('rmc:app:setBackgroundTrayEnabled', enabled),
   },
 };
 

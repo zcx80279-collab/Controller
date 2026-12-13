@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "config_manager.h"
 
 struct TouchPoint {
   bool touched;
@@ -20,6 +21,8 @@ enum class TouchGestureType : uint8_t {
   MOUSE_MOVE,
   MOUSE_LEFT_CLICK,
   MOUSE_RIGHT_CLICK,
+  PAGE_SWIPE_NEXT,
+  PAGE_SWIPE_PREV,
 };
 
 struct TouchInteractionEvent {
@@ -42,11 +45,12 @@ public:
 
   /**
    * Unified gesture & mode state machine supporting:
-   * - Macro Mode outer button press
+   * - Macro Mode outer/custom-zone button press (Touch-Up only, cancelled on drag)
+   * - Horizontal left/right swipe page switch with false-trigger cooldown
    * - Center rapid 3-tap mode toggle (Macro Mode <-> Mouse Mode)
    * - Mouse Mode drag (cursor move), single tap (left click), double tap (right click)
    */
-  TouchInteractionEvent pollInteraction(const String& layout);
+  TouchInteractionEvent pollInteraction(const FirmwareDeviceConfig& config);
 
   ControllerInputMode getMode() const { return _mode; }
   void setMode(ControllerInputMode mode);
@@ -56,6 +60,9 @@ public:
   /** Mirrors src/shared/geometry.ts hitTestCircularDisplay() 1:1 */
   static int hitTest(int16_t x, int16_t y, const String& layout);
 
+  /** Mirrors src/shared/geometry.ts hitTestCustomZones() 1:1 */
+  static int hitTestCustomZones(int16_t x, int16_t y, const std::vector<FirmwareButton>& buttons);
+
   /** Returns true if coordinate (x, y) is inside the center mode-switch zone */
   static bool isCenterZone(int16_t x, int16_t y);
 
@@ -63,6 +70,7 @@ private:
   bool _ready = false;
   bool _wasTouched = false;
   unsigned long _lastTriggerMs = 0;
+  unsigned long _swipeCooldownUntilMs = 0;
 
   // Unified gesture & mode state
   ControllerInputMode _mode = ControllerInputMode::MACRO_MODE;

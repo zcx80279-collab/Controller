@@ -10,7 +10,7 @@ import {
   ProfileDefinition,
   SlotTransitionMode,
 } from './types';
-import { getTotalSlotCount } from './geometry';
+import { clampCustomRect, createDefaultCustomZoneRect, getTotalSlotCount } from './geometry';
 import { createBuiltInShortcutPresets } from './presets';
 
 const DEFAULT_COLORS = [
@@ -29,6 +29,20 @@ export function createButtonsForLayout(
   layout: LayoutPreset,
   existingButtons?: CircularButtonConfig[]
 ): CircularButtonConfig[] {
+  if (layout === LayoutPreset.CUSTOM_ZONES) {
+    if (Array.isArray(existingButtons) && existingButtons.length > 0) {
+      return existingButtons.map((b, idx) => ({
+        ...b,
+        slotIndex: b.slotIndex > 0 ? b.slotIndex : idx + 1,
+        rect: b.rect ? clampCustomRect(b.rect) : createDefaultCustomZoneRect(idx + 1),
+        zoneStyle: b.zoneStyle ?? 'INVISIBLE',
+        touchFeedbackEnabled: b.touchFeedbackEnabled ?? true,
+        showLabel: b.showLabel ?? false,
+      }));
+    }
+    return [];
+  }
+
   const total = getTotalSlotCount(layout);
   const buttons: CircularButtonConfig[] = [];
 
@@ -46,6 +60,7 @@ export function createButtonsForLayout(
         accentColor: DEFAULT_COLORS[slotIndex % DEFAULT_COLORS.length],
         macroId: null,
         enabled: true,
+        touchFeedbackEnabled: true,
       });
     }
   }
@@ -54,16 +69,38 @@ export function createButtonsForLayout(
 
 export function createDefaultMacroSlots(
   layout: LayoutPreset,
-  initialButtons?: CircularButtonConfig[]
+  initialButtons?: CircularButtonConfig[],
+  backgroundColor = '#0F172A'
 ): MacroSlotPage[] {
   const slot1Buttons = createButtonsForLayout(layout, initialButtons);
   const slot2Buttons = createButtonsForLayout(layout);
   const slot3Buttons = createButtonsForLayout(layout);
 
   return [
-    { slotIndex: 1, name: '슬롯 1 (기본)', buttons: slot1Buttons },
-    { slotIndex: 2, name: '슬롯 2 (작업)', buttons: slot2Buttons },
-    { slotIndex: 3, name: '슬롯 3 (미디어)', buttons: slot3Buttons },
+    {
+      slotIndex: 1,
+      name: '슬롯 1 (기본)',
+      layout,
+      backgroundColor,
+      backgroundImage: null,
+      buttons: slot1Buttons,
+    },
+    {
+      slotIndex: 2,
+      name: '슬롯 2 (작업)',
+      layout,
+      backgroundColor,
+      backgroundImage: null,
+      buttons: slot2Buttons,
+    },
+    {
+      slotIndex: 3,
+      name: '슬롯 3 (미디어)',
+      layout,
+      backgroundColor,
+      backgroundImage: null,
+      buttons: slot3Buttons,
+    },
   ];
 }
 
@@ -247,6 +284,7 @@ export function createDefaultConfig(): AppConfig {
       macroTestMode: false,
       slotTransitionMode: SlotTransitionMode.CIRCULAR,
       mouseCursorSpeed: 2,
+      backgroundTrayEnabled: true,
     },
     lastModifiedAt: now,
     lastAppliedToDeviceAt: null,

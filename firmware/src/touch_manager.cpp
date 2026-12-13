@@ -6,7 +6,11 @@
 static const unsigned long TOUCH_DEBOUNCE_MS      = 180;
 static const unsigned long TAP_MAX_DURATION_MS    = 240;
 static const unsigned long MULTI_TAP_WINDOW_MS    = 260;
-static const float         DRAG_THRESHOLD_PX      = 8.0f;
+static const float         DRAG_THRESHOLD_PX      = 14.0f;
+static const float         SWIPE_MIN_DIST_PX      = 55.0f;
+static const float         SWIPE_AXIS_RATIO       = 1.4f;
+static const unsigned long SWIPE_MAX_DURATION_MS  = 600;
+static const unsigned long SWIPE_COOLDOWN_MS      = 250;
 static const float         MULTI_TAP_MAX_DIST_PX  = 32.0f;
 static const float         CENTER_SWITCH_RADIUS   = 60.0f;
 static const int16_t       MOUSE_SENSITIVITY_MULT = 2;
@@ -103,8 +107,26 @@ int TouchManager::hitTest(int16_t x, int16_t y, const String& layout) {
   return slot;
 }
 
+int TouchManager::hitTestCustomZones(int16_t x, int16_t y, const std::vector<FirmwareButton>& buttons) {
+  const float dx = static_cast<float>(x - 180);
+  const float dy = static_cast<float>(y - 180);
+  if (sqrtf(dx * dx + dy * dy) > 180.0f) return -1;
+
+  // Iterate in reverse so top-most (latest added) zone wins on overlap
+  for (int i = static_cast<int>(buttons.size()) - 1; i >= 0; --i) {
+    const FirmwareButton& btn = buttons[i];
+    if (!btn.enabled || !btn.hasRect) continue;
+    if (x >= btn.x && x <= (btn.x + btn.w) && y >= btn.y && y <= (btn.y + btn.h)) {
+      return btn.slotIndex;
+    }
+  }
+  return -1;
+}
+
 bool TouchManager::pollButtonPress(const String& layout, int& pressedSlotOut) {
-  TouchInteractionEvent evt = pollInteraction(layout);
+  FirmwareDeviceConfig tmp;
+  tmp.layout = layout;
+  TouchInteractionEvent evt = pollInteraction(tmp);
   if (evt.type == TouchGestureType::MACRO_BUTTON_PRESS && evt.pressedSlot >= 0) {
     pressedSlotOut = evt.pressedSlot;
     return true;
@@ -112,7 +134,7 @@ bool TouchManager::pollButtonPress(const String& layout, int& pressedSlotOut) {
   return false;
 }
 
-TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
+TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& config) {
   TouchInteractionEvent evt;
   evt.currentMode = _mode;
   evt.centerTapProgress = _pendingTapsInCenter ? _pendingTapCount : 0;
@@ -122,18 +144,17 @@ TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
 
   if (pt.touched) {
     if (!_isTouching) {
-      // Touch down start
+      // Touch down start (NEVER triggers a macro on down to prevent swipe false-triggers)
       _isTouching = true;
       _isDragging = false;
       _downX = _lastX = pt.x;
       _downY = _lastY = pt.y;
       _downAtMs = now;
     } else {
-      // Active touch hold / move
       const float distFromDown = hypotf(static_cast<float>(pt.x - _downX), static_cast<float>(pt.y - _downY));
       if (!_isDragging && distFromDown > DRAG_THRESHOLD_PX) {
         _isDragging = true;
-        // Cancel any pending tap sequence so dragging NEVER triggers a click or mode toggle
+        // Cancel any pending tap sequence so dragging/swiping NEVER triggers a macro or click
         _pendingTapCount = 0;
         _pendingTapsInCenter = false;
         _lastX = pt.x;
@@ -164,12 +185,57 @@ TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
   if (_isTouching) {
     _isTouching = false;
     const unsigned long duration = now - _downAtMs;
-    const float totalMove = hypotf(static_cast<float>(_lastX - _downX), static_cast<float>(_lastY - _downY));
+    const int16_t totalDx = _lastX - _downX;
+    const int16_t totalDy = _lastY - _downY;
+    const float totalMove = hypotf(static_cast<float>(totalDx), static_cast<float>(totalDy));
+
+    // 1. Horizontal Swipe detection in MACRO_MODE (strictly separated from taps)
+    if (_mode == ControllerInputMode::MACRO_MODE && _isDragging) {
+      _isDragging = false;
+      const float absDx = fabsf(static_cast<float>(totalDx));
+      const float absDy = fabsf(static_cast<float>(totalDy));
+      if (absDx >= SWIPE_MIN_DIST_PX &&
+          absDx > absDy * SWIPE_AXIS_RATIO &&
+          duration <= SWIPE_MAX_DURATION_MS) {
+        _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
+        _pendingTapCount = 0;
+        _pendingTapsInCenter = false;
+        evt.type = (totalDx < 0)
+            ? TouchGestureType::PAGE_SWIPE_NEXT
+            : TouchGestureType::PAGE_SWIPE_PREV;
+        evt.dx = totalDx;
+        evt.dy = totalDy;
+        return evt;
+      }
+      // Non-swipe drag: discard safely without triggering any macro
+      return evt;
+    }
+
+    // Ignore residual taps immediately after a swipe cooldown
+    if (now < _swipeCooldownUntilMs) {
+      _isDragging = false;
+      return evt;
+    }
 
     if (!_isDragging && duration <= TAP_MAX_DURATION_MS && totalMove <= DRAG_THRESHOLD_PX) {
       const bool inCenter = isCenterZone(_downX, _downY);
 
       if (_mode == ControllerInputMode::MACRO_MODE) {
+        // In CUSTOM_ZONES mode, custom box hit-test takes priority even in the center area
+        if (config.layout == "CUSTOM_ZONES") {
+          int customSlot = hitTestCustomZones(_downX, _downY, config.buttons);
+          if (customSlot >= 1 && (now - _lastTriggerMs) >= TOUCH_DEBOUNCE_MS) {
+            _pendingTapCount = 0;
+            _pendingTapsInCenter = false;
+            _lastTriggerMs = now;
+            evt.type = TouchGestureType::MACRO_BUTTON_PRESS;
+            evt.pressedSlot = customSlot;
+            evt.x = _downX;
+            evt.y = _downY;
+            return evt;
+          }
+        }
+
         if (inCenter) {
           // Track rapid center 3-tap for switching Macro Mode -> Mouse Mode
           if (_pendingTapCount > 0 && _pendingTapsInCenter && (now - _lastTapUpMs) <= MULTI_TAP_WINDOW_MS) {
@@ -192,11 +258,11 @@ TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
             evt.y = _downY;
             return evt;
           }
-        } else {
-          // Outer ring button press in Macro Mode
+        } else if (config.layout != "CUSTOM_ZONES") {
+          // Outer ring button press in radial Macro Mode
           _pendingTapCount = 0;
           _pendingTapsInCenter = false;
-          int slot = hitTest(_downX, _downY, layout);
+          int slot = hitTest(_downX, _downY, config.layout);
           if (slot >= 1 && (now - _lastTriggerMs) >= TOUCH_DEBOUNCE_MS) {
             _lastTriggerMs = now;
             evt.type = TouchGestureType::MACRO_BUTTON_PRESS;
@@ -222,7 +288,6 @@ TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
         _lastTapX = _downX;
         _lastTapY = _downY;
 
-        // Center rapid 3-tap in Mouse Mode -> immediately switch back to Macro Mode without firing clicks
         if (_pendingTapCount >= 3 && _pendingTapsInCenter) {
           _pendingTapCount = 0;
           _pendingTapsInCenter = false;
@@ -235,7 +300,6 @@ TouchInteractionEvent TouchManager::pollInteraction(const String& layout) {
         }
       }
     } else {
-      // Ended a drag or long press
       _isDragging = false;
     }
     return evt;

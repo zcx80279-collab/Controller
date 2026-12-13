@@ -7,6 +7,7 @@
 #include "board_config.h"
 #include "protocol.h"
 #include "config_manager.h"
+#include "image_manager.h"
 #include "display_manager.h"
 #include "touch_manager.h"
 #include "macro_engine.h"
@@ -19,6 +20,7 @@
 
 static ProtocolHandler    g_protocol;
 static ConfigManager      g_config;
+static ImageManager       g_images;
 static DisplayManager     g_display;
 static TouchManager       g_touch;
 static MacroEngine        g_macro;
@@ -26,12 +28,21 @@ static DeviceManager      g_device;
 static DiagnosticsManager g_diagnostics;
 
 static unsigned long g_highlightResetAtMs = 0;
+static unsigned long g_pageIndicatorUntilMs = 0;
 
-static void renderCurrentMode() {
+static void appendImageMetadata(JsonObject& data) {
+  data["activePageIndex"] = g_config.getCurrent().activePageIndex;
+  JsonArray ids = data["pageImageIds"].to<JsonArray>();
+  for (int p = 1; p <= RMC_IMAGE_MAX_PAGES; ++p) {
+    ids.add(g_images.getPageImageId(p));
+  }
+}
+
+static void renderCurrentMode(bool showPageIndicator = false) {
   if (g_touch.getMode() == ControllerInputMode::MOUSE_MODE) {
     g_display.renderMouseMode(g_config.getCurrent(), 180, 180, "TOUCHPAD");
   } else {
-    g_display.render(g_config.getCurrent());
+    g_display.render(g_config.getCurrent(), &g_images, -1, showPageIndicator);
   }
 }
 
@@ -52,6 +63,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     resp["timestampMs"] = millis();
     JsonObject data = resp["data"].to<JsonObject>();
     g_device.populateInfo(data, g_macro.isHidReady());
+    appendImageMetadata(data);
     g_protocol.sendFrame(resp);
     return;
   }
@@ -64,6 +76,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     resp["timestampMs"] = millis();
     JsonObject data = resp["data"].to<JsonObject>();
     g_device.populateStatus(data, g_config, g_display, g_touch, g_macro, g_diagnostics);
+    appendImageMetadata(data);
     g_protocol.sendFrame(resp);
     return;
   }
@@ -122,10 +135,68 @@ static void handleProtocolMessage(const JsonDocument& doc) {
       return;
     }
 
+    g_images.clearAllImages();
     g_diagnostics.clearError();
     g_macro.setTestMode(g_config.getCurrent().testMode);
     renderCurrentMode();
     g_protocol.sendAck(reqId, "CONFIG_RESET");
+    return;
+  }
+
+  if (strcmp(cmd, "IMAGE_UPLOAD_BEGIN") == 0) {
+    int pageIndex = doc["data"]["pageIndex"] | 0;
+    String imageId = doc["data"]["imageId"] | "";
+    uint32_t totalBytes = doc["data"]["totalBytes"] | 0;
+    uint32_t crc32 = doc["data"]["crc32"] | 0;
+    String err;
+    if (!g_images.beginUpload(pageIndex, imageId, totalBytes, crc32, err)) {
+      g_protocol.sendError(reqId, "ERR_IMAGE_BEGIN", err.c_str(), true);
+      return;
+    }
+    g_protocol.sendAck(reqId, "IMAGE_UPLOAD_STARTED");
+    return;
+  }
+
+  if (strcmp(cmd, "IMAGE_UPLOAD_CHUNK") == 0) {
+    int pageIndex = doc["data"]["pageIndex"] | 0;
+    uint32_t chunkIndex = doc["data"]["chunkIndex"] | 0;
+    const char* b64 = doc["data"]["data"] | "";
+    String err;
+    if (!g_images.writeChunk(pageIndex, chunkIndex, b64, err)) {
+      g_protocol.sendError(reqId, "ERR_IMAGE_CHUNK", err.c_str(), true);
+      return;
+    }
+    g_protocol.sendAck(reqId, "IMAGE_CHUNK_OK");
+    return;
+  }
+
+  if (strcmp(cmd, "IMAGE_UPLOAD_END") == 0) {
+    int pageIndex = doc["data"]["pageIndex"] | 0;
+    String imageId = doc["data"]["imageId"] | "";
+    uint32_t crc32 = doc["data"]["crc32"] | 0;
+    String err;
+    if (!g_images.finishUpload(pageIndex, imageId, crc32, err)) {
+      g_protocol.sendError(reqId, "ERR_IMAGE_END", err.c_str(), true);
+      return;
+    }
+    if (pageIndex == g_config.getCurrent().activePageIndex) {
+      renderCurrentMode();
+    }
+    g_protocol.sendAck(reqId, "IMAGE_APPLIED");
+    return;
+  }
+
+  if (strcmp(cmd, "IMAGE_CLEAR") == 0) {
+    int pageIndex = doc["data"]["pageIndex"] | 0;
+    String err;
+    if (!g_images.clearPageImage(pageIndex, err)) {
+      g_protocol.sendError(reqId, "ERR_IMAGE_CLEAR", err.c_str(), true);
+      return;
+    }
+    if (pageIndex == g_config.getCurrent().activePageIndex) {
+      renderCurrentMode();
+    }
+    g_protocol.sendAck(reqId, "IMAGE_CLEARED");
     return;
   }
 
@@ -148,22 +219,22 @@ void setup() {
 #endif
   Serial.begin(115200);
 #if RMC_ENABLE_USB_HID && ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
-  // Explicitly allow 1200bps touch to reboot ESP32-S3 TinyUSB CDC into ROM bootloader
   Serial.enableReboot(true);
 #endif
   g_protocol.begin(&Serial, handleProtocolMessage);
 
-  // 4. Initialize LittleFS Storage & Load Persisted Config
+  // 4. Initialize LittleFS Storage, Load Persisted Multi-Page Config & PSRAM Page Images
   if (!g_config.begin()) {
     g_diagnostics.recordError("WARN_NO_STORED_CONFIG", "Loaded fallback defaults");
   }
+  g_images.begin();
   g_macro.setTestMode(g_config.getCurrent().testMode);
 
   // 5. Initialize 360x360 Display (ST77916 QSPI) & Capacitive Touch (CST816S I2C)
   if (!g_display.begin()) {
     g_diagnostics.recordError("ERR_DISPLAY_INIT", "ST77916 init failed — verify board_config.h pins");
   } else {
-    g_display.render(g_config.getCurrent());
+    g_display.render(g_config.getCurrent(), &g_images);
   }
 
   if (!g_touch.begin()) {
@@ -178,25 +249,44 @@ void loop() {
   // 2. Step non-blocking macro execution state machine
   g_macro.update();
 
-  // 3. Poll capacitive touchscreen for Macro Mode buttons, Center 3-tap Mode Toggle, or Mouse Mode actions
+  // 3. Poll capacitive touchscreen for Macro buttons, Swipes, Center 3-tap, or Mouse actions
   const auto& cfg = g_config.getCurrent();
-  TouchInteractionEvent evt = g_touch.pollInteraction(cfg.layout);
+  TouchInteractionEvent evt = g_touch.pollInteraction(cfg);
 
   switch (evt.type) {
     case TouchGestureType::MODE_TOGGLED:
       g_highlightResetAtMs = 0;
+      g_pageIndicatorUntilMs = 0;
       if (evt.currentMode == ControllerInputMode::MOUSE_MODE) {
         g_display.renderMouseMode(cfg, 180, 180, "MOUSE MODE");
       } else {
-        g_display.render(cfg, -1);
+        g_display.render(cfg, &g_images, -1, false);
+      }
+      break;
+
+    case TouchGestureType::PAGE_SWIPE_NEXT:
+      if (g_config.switchActivePage(+1)) {
+        g_highlightResetAtMs = 0;
+        g_pageIndicatorUntilMs = millis() + 1500;
+        g_display.render(g_config.getCurrent(), &g_images, -1, true);
+      }
+      break;
+
+    case TouchGestureType::PAGE_SWIPE_PREV:
+      if (g_config.switchActivePage(-1)) {
+        g_highlightResetAtMs = 0;
+        g_pageIndicatorUntilMs = millis() + 1500;
+        g_display.render(g_config.getCurrent(), &g_images, -1, true);
       }
       break;
 
     case TouchGestureType::MACRO_BUTTON_PRESS:
       for (const auto& btn : cfg.buttons) {
         if (btn.slotIndex == evt.pressedSlot) {
-          g_display.setPressedSlot(cfg, evt.pressedSlot);
-          g_highlightResetAtMs = millis() + 180;
+          if (btn.touchFeedback) {
+            g_display.setPressedSlot(cfg, &g_images, evt.pressedSlot);
+            g_highlightResetAtMs = millis() + 180;
+          }
           g_macro.triggerButton(btn);
           break;
         }
@@ -228,7 +318,15 @@ void loop() {
   if (g_highlightResetAtMs > 0 && millis() >= g_highlightResetAtMs) {
     g_highlightResetAtMs = 0;
     if (g_touch.getMode() == ControllerInputMode::MACRO_MODE) {
-      g_display.setPressedSlot(cfg, -1);
+      g_display.setPressedSlot(g_config.getCurrent(), &g_images, -1);
+    }
+  }
+
+  // 5. Hide temporary page indicator dots after 1.5s
+  if (g_pageIndicatorUntilMs > 0 && millis() >= g_pageIndicatorUntilMs) {
+    g_pageIndicatorUntilMs = 0;
+    if (g_touch.getMode() == ControllerInputMode::MACRO_MODE) {
+      g_display.render(g_config.getCurrent(), &g_images, -1, false);
     }
   }
 }
