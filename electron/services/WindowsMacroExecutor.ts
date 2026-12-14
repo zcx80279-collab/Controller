@@ -533,16 +533,34 @@ export class WindowsMacroExecutor {
 
     const encodedPlan = instructions.join(';');
 
-    // Fixed non-interpolated script reading strictly numeric plan from argument $args[0]
+    // Fixed non-interpolated script reading strictly numeric plan from RMC_KEY_PLAN env var
     const psScript = `
-param([string]$plan)
+$plan = $env:RMC_KEY_PLAN
+if ([string]::IsNullOrWhiteSpace($plan)) { exit 0 }
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public static class RmcWinInput {
   [DllImport("user32.dll")]
   public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")]
+  public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
   public const uint KEYEVENTF_KEYUP = 0x0002;
+  public static uint GetFlags(byte vk, bool keyUp) {
+    uint flags = 0;
+    if ((vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C) {
+      flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if (keyUp) {
+      flags |= KEYEVENTF_KEYUP;
+    }
+    return flags;
+  }
+  public static void SendKey(byte vk, bool keyUp) {
+    byte scan = (byte)(MapVirtualKey(vk, 0) & 0xFF);
+    keybd_event(vk, scan, GetFlags(vk, keyUp), UIntPtr.Zero);
+  }
 }
 "@
 foreach ($item in $plan.Split(';')) {
@@ -552,27 +570,35 @@ foreach ($item in $plan.Split(';')) {
     Start-Sleep -Milliseconds ([int]$parts[1])
   } elseif ($parts[0] -eq 'K') {
     $vk = [byte]([int]$parts[1])
-    $mods = @()
+    [byte[]]$mods = @()
     if ($parts.Length -ge 3 -and -not [string]::IsNullOrWhiteSpace($parts[2])) {
-      $mods = $parts[2].Split(',') | ForEach-Object { [byte]([int]$_) }
+      [byte[]]$mods = @($parts[2].Split(',') | ForEach-Object { [byte]([int]$_) })
     }
-    foreach ($m in $mods) { [RmcWinInput]::keybd_event($m, 0, 0, [UIntPtr]::Zero) }
-    [RmcWinInput]::keybd_event($vk, 0, 0, [UIntPtr]::Zero)
+    foreach ($m in $mods) { [RmcWinInput]::SendKey($m, $false) }
+    [RmcWinInput]::SendKey($vk, $false)
     Start-Sleep -Milliseconds 15
-    [RmcWinInput]::keybd_event($vk, 0, [RmcWinInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+    [RmcWinInput]::SendKey($vk, $true)
     [Array]::Reverse($mods)
-    foreach ($m in $mods) { [RmcWinInput]::keybd_event($m, 0, [RmcWinInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero) }
+    foreach ($m in $mods) { [RmcWinInput]::SendKey($m, $true) }
     Start-Sleep -Milliseconds 20
   }
 }
 `;
+    const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
 
     try {
       await new Promise<void>((resolve, reject) => {
         execFile(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', psScript, encodedPlan],
-          { timeout: 30000 },
+          ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedCommand],
+          {
+            timeout: 30000,
+            windowsHide: true,
+            env: {
+              ...process.env,
+              RMC_KEY_PLAN: encodedPlan,
+            },
+          },
           (err) => (err ? reject(err) : resolve())
         );
       });
