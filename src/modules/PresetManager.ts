@@ -519,6 +519,13 @@ export class PresetManager {
             if (!dirCheck.valid) {
               return { ok: false, config, error: `가져온 매크로 "${rm.name}": ${dirCheck.error}` };
             }
+          } else if (
+            st.type === MacroStepType.MOUSE_CLICK ||
+            st.type === MacroStepType.MOUSE_MOVE ||
+            st.type === MacroStepType.MOUSE_SCROLL ||
+            st.type === MacroStepType.SWITCH_TO_MOUSE_MODE
+          ) {
+            // Mouse and mode-switch steps do not use keyboard key codes
           } else if (!isValidKeyCode(st.key)) {
             return {
               ok: false,

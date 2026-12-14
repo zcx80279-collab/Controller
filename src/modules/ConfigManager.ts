@@ -139,6 +139,13 @@ export class ConfigManager {
               ) {
                 errors.push(`매크로 "${m.name}"의 실행 인수 형식이 올바르지 않습니다.`);
               }
+            } else if (
+              st.type === MacroStepType.MOUSE_CLICK ||
+              st.type === MacroStepType.MOUSE_MOVE ||
+              st.type === MacroStepType.MOUSE_SCROLL ||
+              st.type === MacroStepType.SWITCH_TO_MOUSE_MODE
+            ) {
+              // Mouse and mode-switch steps do not use keyboard key codes
             } else if (!isValidKeyCode(st.key)) {
               errors.push(
                 `매크로 "${m.name}"에 허용되지 않은 키 코드(${String(st.key)})가 포함되어 있습니다.`
