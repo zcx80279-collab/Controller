@@ -171,6 +171,13 @@ export class MacroEngine {
             `${idx + 1}단계: 프로그램 이름이 비어 있어 파일명(${extractProgramNameFromPath(step.appPath) || '미지정'})으로 표시됩니다.`
           );
         }
+      } else if (
+        step.type === MacroStepType.MOUSE_CLICK ||
+        step.type === MacroStepType.MOUSE_MOVE ||
+        step.type === MacroStepType.MOUSE_SCROLL ||
+        step.type === MacroStepType.SWITCH_TO_MOUSE_MODE
+      ) {
+        // Mouse and mode switch steps do not require key code validation
       } else {
         if (!isValidKeyCode(step.key)) {
           errors.push(`${idx + 1}단계: 허용 목록에 없는 키(${String(step.key)})입니다.`);
