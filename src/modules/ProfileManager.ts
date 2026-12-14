@@ -437,6 +437,77 @@ export class ProfileManager {
     };
   }
 
+  public setCustomZoneCount(
+    config: AppConfig,
+    profileId: string,
+    targetCount: number
+  ): AppConfig {
+    const count = Math.max(0, Math.min(24, Math.round(targetCount)));
+    const now = new Date().toISOString();
+    const profile = config.profiles.find((p) => p.id === profileId) ?? config.profiles[0];
+    const activeSlotIdx = profile.activeMacroSlotIndex;
+    const activeSlot =
+      profile.macroSlots.find((s) => s.slotIndex === activeSlotIdx) ?? profile.macroSlots[0];
+    const currentButtons = [...activeSlot.buttons];
+
+    this.diagnostics.log(
+      LogLevel.INFO,
+      'ProfileManager',
+      `[슬롯 ${activeSlotIdx}] 커스텀 네모박스 개수 조정: ${currentButtons.length}개 -> ${count}개`
+    );
+
+    let nextButtons: CircularButtonConfig[] = [];
+    if (count <= currentButtons.length) {
+      nextButtons = currentButtons.slice(0, count);
+    } else {
+      nextButtons = [...currentButtons];
+      while (nextButtons.length < count) {
+        const nextSlotIndex = nextButtons.length > 0
+          ? Math.max(...nextButtons.map((b) => b.slotIndex)) + 1
+          : nextButtons.length + 1;
+        nextButtons.push({
+          slotIndex: nextSlotIndex,
+          id: `custom-zone-${Date.now().toString(36)}-${nextSlotIndex}-${Math.random().toString(36).slice(2, 4)}`,
+          label: `영역 ${nextSlotIndex}`,
+          shortLabel: `Z${nextSlotIndex}`,
+          accentColor: '#38BDF8',
+          macroId: null,
+          enabled: true,
+          rect: createDefaultCustomZoneRect(nextSlotIndex),
+          zoneStyle: 'INVISIBLE',
+          touchFeedbackEnabled: true,
+          showLabel: false,
+          icon: null,
+        });
+      }
+    }
+
+    return {
+      ...config,
+      profiles: config.profiles.map((p) => {
+        if (p.id !== profileId) return p;
+        const updatedSlots = p.macroSlots.map((slot) => {
+          if (slot.slotIndex !== activeSlotIdx) return slot;
+          return {
+            ...slot,
+            layout: LayoutPreset.CUSTOM_ZONES,
+            buttons: nextButtons,
+          };
+        });
+        const nextActiveSlot =
+          updatedSlots.find((s) => s.slotIndex === activeSlotIdx) ?? updatedSlots[0];
+        return {
+          ...p,
+          layout: LayoutPreset.CUSTOM_ZONES,
+          macroSlots: updatedSlots,
+          buttons: nextActiveSlot?.buttons ?? [],
+          updatedAt: now,
+        };
+      }),
+      lastModifiedAt: now,
+    };
+  }
+
   public updateButton(
     config: AppConfig,
     profileId: string,

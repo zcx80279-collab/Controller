@@ -8,6 +8,7 @@ import {
   DISPLAY_WIDTH,
   LayoutPreset,
   MacroDefinition,
+  MacroStepType,
   ProfileDefinition,
 } from '../shared/types';
 import {
@@ -258,10 +259,24 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
     setPressedSlot(slot);
     setTimeout(() => setPressedSlot(null), 180);
 
-    if (isTestMode && onTriggerPreviewMacro) {
-      const btn = profile.buttons.find((b) => b.slotIndex === slot);
-      const macro = btn?.enabled && btn.macroId ? macroMap.get(btn.macroId) : undefined;
-      if (macro) {
+    const btn = profile.buttons.find((b) => b.slotIndex === slot);
+    const macro = btn?.enabled && btn.macroId ? macroMap.get(btn.macroId) : undefined;
+    if (macro) {
+      if (macro.steps.some((s) => s.type === MacroStepType.SWITCH_TO_MOUSE_MODE)) {
+        setDisplayMode('MOUSE');
+        setVirtualCursor({ x: CENTER_X, y: CENTER_Y });
+        setCursorTrail([]);
+        setMouseFeedback({
+          kind: 'MODE_ENTER',
+          label: '마우스 컨트롤 모드 전환 완료 (중앙 3회 터치 시 매크로 모드 복귀)',
+          dx: 0,
+          dy: 0,
+          x: CENTER_X,
+          y: CENTER_Y,
+          timestamp: Date.now(),
+        });
+      }
+      if (onTriggerPreviewMacro) {
         onTriggerPreviewMacro(slot, macro);
       }
     }

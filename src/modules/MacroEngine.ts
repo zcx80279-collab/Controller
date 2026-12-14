@@ -211,6 +211,34 @@ export class MacroEngine {
       const argsCount = step.appArgs?.length ?? 0;
       return argsCount > 0 ? `실행: ${displayName} (인수 ${argsCount}개)` : `실행: ${displayName}`;
     }
+    if (step.type === MacroStepType.MOUSE_CLICK) {
+      const btnName =
+        step.mouseButton === 'RIGHT'
+          ? '우클릭'
+          : step.mouseButton === 'MIDDLE'
+            ? '휠클릭'
+            : '좌클릭';
+      const actionName =
+        step.mouseAction === 'DOUBLE_CLICK'
+          ? '더블클릭'
+          : step.mouseAction === 'DOWN'
+            ? '누름'
+            : step.mouseAction === 'UP'
+              ? '뗌'
+              : '클릭';
+      return `마우스 ${btnName} (${actionName})`;
+    }
+    if (step.type === MacroStepType.MOUSE_MOVE) {
+      const moveType = step.mouseMoveType === 'RELATIVE' ? '상대' : '절대';
+      return `마우스 이동 (${moveType} X:${step.mouseX ?? 0}, Y:${step.mouseY ?? 0})`;
+    }
+    if (step.type === MacroStepType.MOUSE_SCROLL) {
+      const delta = step.scrollDelta ?? 120;
+      return `마우스 스크롤 (${delta > 0 ? '위로' : '아래로'} ${Math.abs(delta)})`;
+    }
+    if (step.type === MacroStepType.SWITCH_TO_MOUSE_MODE) {
+      return '마우스 컨트롤 모드 전환';
+    }
     if (step.type === MacroStepType.KEY_COMBO) {
       return formatKeyCombo(step.key, step.modifiers);
     }
@@ -597,6 +625,7 @@ export class MacroEngine {
       isSimulated: true,
       stepsExecuted: macro.steps.length,
       durationMs,
+      switchToMouseMode: macro.steps.some((s) => s.type === MacroStepType.SWITCH_TO_MOUSE_MODE),
       timestamp: new Date().toISOString(),
     };
   }
@@ -702,6 +731,7 @@ export class MacroEngine {
       stepsExecuted: macro.steps.length,
       durationMs,
       stepTraces: traces,
+      switchToMouseMode: macro.steps.some((s) => s.type === MacroStepType.SWITCH_TO_MOUSE_MODE),
       timestamp: new Date().toISOString(),
     };
   }

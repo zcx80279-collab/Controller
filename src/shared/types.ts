@@ -35,6 +35,10 @@ export enum MacroStepType {
   KEY_COMBO = 'KEY_COMBO',
   DELAY = 'DELAY',
   LAUNCH_APP = 'LAUNCH_APP',
+  MOUSE_CLICK = 'MOUSE_CLICK',
+  MOUSE_MOVE = 'MOUSE_MOVE',
+  MOUSE_SCROLL = 'MOUSE_SCROLL',
+  SWITCH_TO_MOUSE_MODE = 'SWITCH_TO_MOUSE_MODE',
 }
 
 export enum LayoutPreset {
@@ -135,6 +139,18 @@ export interface MacroStep {
   appArgs?: string[];
   /** Optional working directory path (for LAUNCH_APP) */
   workingDir?: string;
+  /** Mouse button for MOUSE_CLICK */
+  mouseButton?: 'LEFT' | 'RIGHT' | 'MIDDLE';
+  /** Mouse action type for MOUSE_CLICK */
+  mouseAction?: 'CLICK' | 'DOUBLE_CLICK' | 'DOWN' | 'UP';
+  /** Mouse X coordinate or relative delta */
+  mouseX?: number;
+  /** Mouse Y coordinate or relative delta */
+  mouseY?: number;
+  /** Move type for MOUSE_MOVE */
+  mouseMoveType?: 'ABSOLUTE' | 'RELATIVE';
+  /** Scroll delta for MOUSE_SCROLL */
+  scrollDelta?: number;
 }
 
 export interface MacroDefinition {
@@ -403,6 +419,7 @@ export interface MacroExecutionResult {
   durationMs: number;
   stepTraces?: MacroStepTrace[];
   launchedPrograms?: LaunchedProgramInfo[];
+  switchToMouseMode?: boolean;
   errorMessage?: string;
   timestamp: string;
 }

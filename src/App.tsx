@@ -938,6 +938,20 @@ export function App() {
                         setSelectedSlotIndex(1);
                         showToast('ok', '현재 페이지의 커스텀 네모박스를 모두 삭제했습니다.');
                       }}
+                      onChangeCustomZoneCount={(count: number) => {
+                        const nextConfig = profileManager.setCustomZoneCount(
+                          config,
+                          activeProfile.id,
+                          count
+                        );
+                        mutateConfig(nextConfig);
+                        const nextProfile = profileManager.getActiveProfile(nextConfig);
+                        const exists = nextProfile.buttons.some((b) => b.slotIndex === selectedSlotIndex);
+                        if (!exists) {
+                          setSelectedSlotIndex(nextProfile.buttons[0]?.slotIndex ?? 1);
+                        }
+                        showToast('ok', `커스텀 네모박스 개수를 ${count}개로 조정했습니다.`);
+                      }}
                       onSelectSlot={(slotIdx: number) => setSelectedSlotIndex(slotIdx)}
                     />
                   </div>

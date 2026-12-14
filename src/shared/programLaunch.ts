@@ -236,6 +236,25 @@ export function normalizeMacroStep(step: MacroStep): MacroStep {
       ? Math.min(5000, Math.max(0, step.delayAfterMs))
       : undefined;
 
+  if (
+    step.type === MacroStepType.MOUSE_CLICK ||
+    step.type === MacroStepType.MOUSE_MOVE ||
+    step.type === MacroStepType.MOUSE_SCROLL ||
+    step.type === MacroStepType.SWITCH_TO_MOUSE_MODE
+  ) {
+    return {
+      id: step.id,
+      type: step.type,
+      ...(step.mouseButton !== undefined ? { mouseButton: step.mouseButton } : {}),
+      ...(step.mouseAction !== undefined ? { mouseAction: step.mouseAction } : {}),
+      ...(step.mouseX !== undefined ? { mouseX: step.mouseX } : {}),
+      ...(step.mouseY !== undefined ? { mouseY: step.mouseY } : {}),
+      ...(step.mouseMoveType !== undefined ? { mouseMoveType: step.mouseMoveType } : {}),
+      ...(step.scrollDelta !== undefined ? { scrollDelta: step.scrollDelta } : {}),
+      ...(delayAfterMs !== undefined ? { delayAfterMs } : {}),
+    };
+  }
+
   if (step.type !== MacroStepType.LAUNCH_APP) {
     return {
       id: step.id,

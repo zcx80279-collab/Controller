@@ -42,6 +42,7 @@ interface ButtonSlotInspectorProps {
   onDeleteCustomZone: (slotIndex: number) => void;
   onClearCustomZones?: () => void;
   onSelectSlot?: (slotIndex: number) => void;
+  onChangeCustomZoneCount?: (count: number) => void;
 }
 
 const COLOR_SWATCHES = [
@@ -88,6 +89,7 @@ export const ButtonSlotInspector: React.FC<ButtonSlotInspectorProps> = ({
   onDeleteCustomZone,
   onClearCustomZones,
   onSelectSlot,
+  onChangeCustomZoneCount,
 }) => {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
@@ -229,7 +231,7 @@ export const ButtonSlotInspector: React.FC<ButtonSlotInspectorProps> = ({
         </div>
 
         {isCustomZones && (
-          <div className="pt-2 border-t border-slate-200 space-y-2.5">
+          <div className="pt-2 border-t border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-slate-600">
                 그림 위에 네모박스를 올려 크기·위치를 맞춘 뒤 매크로를 연결하세요.
@@ -278,6 +280,64 @@ export const ButtonSlotInspector: React.FC<ButtonSlotInspectorProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Custom Box Count Adjuster */}
+            {onChangeCustomZoneCount && (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-sky-50/70 border border-sky-200 rounded-md text-xs">
+                <div className="font-semibold text-slate-800">
+                  네모박스 갯수 조절 ({customZoneButtons.length}개)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex items-center bg-white border border-slate-300 rounded overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => onChangeCustomZoneCount(Math.max(0, customZoneButtons.length - 1))}
+                      className="px-2 py-1 text-slate-700 hover:bg-slate-100 font-bold"
+                      title="박스 1개 감소"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      max={24}
+                      value={customZoneButtons.length}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10);
+                        if (Number.isFinite(val)) {
+                          onChangeCustomZoneCount(val);
+                        }
+                      }}
+                      className="w-12 py-1 text-center font-mono text-xs border-x border-slate-300 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onChangeCustomZoneCount(Math.min(24, customZoneButtons.length + 1))}
+                      className="px-2 py-1 text-slate-700 hover:bg-slate-100 font-bold"
+                      title="박스 1개 증가"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[2, 4, 6, 8, 10].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => onChangeCustomZoneCount(num)}
+                        className={`px-2 py-1 rounded text-[11px] font-mono border transition-colors ${
+                          customZoneButtons.length === num
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {num}개
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {customZoneButtons.length > 0 && (
               <div className="space-y-1.5">

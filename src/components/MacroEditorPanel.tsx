@@ -314,6 +314,14 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
         );
       }
       setArgsInputByStepId((prev) => ({ ...prev, [newId]: '' }));
+    } else if (type === MacroStepType.MOUSE_CLICK) {
+      step = { id: newId, type, mouseButton: 'LEFT', mouseAction: 'CLICK' };
+    } else if (type === MacroStepType.MOUSE_MOVE) {
+      step = { id: newId, type, mouseMoveType: 'ABSOLUTE', mouseX: 100, mouseY: 100 };
+    } else if (type === MacroStepType.MOUSE_SCROLL) {
+      step = { id: newId, type, scrollDelta: 120 };
+    } else if (type === MacroStepType.SWITCH_TO_MOUSE_MODE) {
+      step = { id: newId, type };
     } else {
       step = { id: newId, type, key: 'Enter' };
     }
@@ -880,6 +888,34 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                   <AppWindow className="w-3.5 h-3.5" />
                   <span>+ Windows 프로그램 실행</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => addStep(MacroStepType.MOUSE_CLICK)}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
+                >
+                  + 마우스 클릭
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addStep(MacroStepType.MOUSE_MOVE)}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
+                >
+                  + 마우스 이동
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addStep(MacroStepType.MOUSE_SCROLL)}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
+                >
+                  + 마우스 스크롤
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addStep(MacroStepType.SWITCH_TO_MOUSE_MODE)}
+                  className="px-2.5 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-md whitespace-nowrap shrink-0"
+                >
+                  + 마우스 모드 전환
+                </button>
               </div>
             </div>
 
@@ -965,6 +1001,28 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                                   'Windows 프로그램 실행 동작을 선택하여 실행 방식을 PC_AGENT로 자동 전환했습니다.'
                                 );
                               }
+                            } else if (
+                              nextType === MacroStepType.MOUSE_CLICK ||
+                              nextType === MacroStepType.MOUSE_MOVE ||
+                              nextType === MacroStepType.MOUSE_SCROLL ||
+                              nextType === MacroStepType.SWITCH_TO_MOUSE_MODE
+                            ) {
+                              updateStep(idx, {
+                                type: nextType,
+                                mouseButton: nextType === MacroStepType.MOUSE_CLICK ? (step.mouseButton ?? 'LEFT') : undefined,
+                                mouseAction: nextType === MacroStepType.MOUSE_CLICK ? (step.mouseAction ?? 'CLICK') : undefined,
+                                mouseX: nextType === MacroStepType.MOUSE_MOVE ? (step.mouseX ?? 100) : undefined,
+                                mouseY: nextType === MacroStepType.MOUSE_MOVE ? (step.mouseY ?? 100) : undefined,
+                                mouseMoveType: nextType === MacroStepType.MOUSE_MOVE ? (step.mouseMoveType ?? 'ABSOLUTE') : undefined,
+                                scrollDelta: nextType === MacroStepType.MOUSE_SCROLL ? (step.scrollDelta ?? 120) : undefined,
+                                key: undefined,
+                                modifiers: undefined,
+                                delayMs: undefined,
+                                appName: undefined,
+                                appPath: undefined,
+                                appArgs: undefined,
+                                workingDir: undefined,
+                              });
                             } else {
                               updateStep(idx, {
                                 type: nextType,
@@ -987,7 +1045,17 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                           <option value={MacroStepType.KEY_COMBO}>키 조합</option>
                           <option value={MacroStepType.DELAY}>지연 시간 (ms)</option>
                           <option value={MacroStepType.LAUNCH_APP}>Windows 프로그램 실행</option>
+                          <option value={MacroStepType.MOUSE_CLICK}>마우스 클릭</option>
+                          <option value={MacroStepType.MOUSE_MOVE}>마우스 위치 이동</option>
+                          <option value={MacroStepType.MOUSE_SCROLL}>마우스 스크롤</option>
+                          <option value={MacroStepType.SWITCH_TO_MOUSE_MODE}>마우스 컨트롤 모드 전환</option>
                         </select>
+
+                        {step.type === MacroStepType.SWITCH_TO_MOUSE_MODE && (
+                          <span className="text-xs text-purple-600 font-medium">
+                            원형 화면을 터치패드 마우스 컨트롤 모드로 즉시 전환합니다.
+                          </span>
+                        )}
 
                         {step.type === MacroStepType.DELAY && (
                           <div className="flex items-center gap-1.5">
@@ -1001,6 +1069,76 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                               className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
                             />
                             <span className="text-xs text-slate-500">ms</span>
+                          </div>
+                        )}
+
+                        {step.type === MacroStepType.MOUSE_CLICK && (
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={step.mouseButton ?? 'LEFT'}
+                              onChange={(e) => updateStep(idx, { mouseButton: e.target.value as 'LEFT' | 'RIGHT' | 'MIDDLE' })}
+                              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-medium"
+                            >
+                              <option value="LEFT">좌클릭 (Left)</option>
+                              <option value="RIGHT">우클릭 (Right)</option>
+                              <option value="MIDDLE">휠클릭 (Middle)</option>
+                            </select>
+                            <select
+                              value={step.mouseAction ?? 'CLICK'}
+                              onChange={(e) => updateStep(idx, { mouseAction: e.target.value as 'CLICK' | 'DOUBLE_CLICK' | 'DOWN' | 'UP' })}
+                              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-medium"
+                            >
+                              <option value="CLICK">일반 클릭</option>
+                              <option value="DOUBLE_CLICK">더블 클릭</option>
+                              <option value="DOWN">마우스 누름 (Down)</option>
+                              <option value="UP">마우스 뗌 (Up)</option>
+                            </select>
+                          </div>
+                        )}
+
+                        {step.type === MacroStepType.MOUSE_MOVE && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              value={step.mouseMoveType ?? 'ABSOLUTE'}
+                              onChange={(e) => updateStep(idx, { mouseMoveType: e.target.value as 'ABSOLUTE' | 'RELATIVE' })}
+                              className="px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                            >
+                              <option value="ABSOLUTE">절대 위치 (X, Y)</option>
+                              <option value="RELATIVE">상대 이동 (dX, dY)</option>
+                            </select>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[11px] font-semibold text-slate-500">X:</span>
+                              <input
+                                type="number"
+                                value={step.mouseX ?? 0}
+                                onChange={(e) => updateStep(idx, { mouseX: Number(e.target.value) })}
+                                className="w-20 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                              />
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Y:</span>
+                              <input
+                                type="number"
+                                value={step.mouseY ?? 0}
+                                onChange={(e) => updateStep(idx, { mouseY: Number(e.target.value) })}
+                                className="w-20 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                              />
+                            </div>
+                            <span className="text-[11px] text-slate-400">자유로운 좌표 지정</span>
+                          </div>
+                        )}
+
+                        {step.type === MacroStepType.MOUSE_SCROLL && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-slate-600 font-medium">스크롤량:</span>
+                            <input
+                              type="number"
+                              step={30}
+                              value={step.scrollDelta ?? 120}
+                              onChange={(e) => updateStep(idx, { scrollDelta: Number(e.target.value) })}
+                              className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                            />
+                            <span className="text-[11px] text-slate-400">(양수: 위로, 음수: 아래로)</span>
                           </div>
                         )}
 
