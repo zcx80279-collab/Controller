@@ -605,22 +605,44 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
       <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 mb-3 px-1">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-medium text-slate-700 truncate">{profile.name}</span>
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${
+          <button
+            type="button"
+            onClick={() => {
+              const nextMode: ControllerDisplayMode = displayMode === 'MOUSE' ? 'MACRO' : 'MOUSE';
+              setDisplayMode(nextMode);
+              setCenterTapProgress(0);
+              setMouseFeedback({
+                kind: nextMode === 'MOUSE' ? 'MODE_ENTER' : 'IDLE',
+                dx: 0,
+                dy: 0,
+                x: 180,
+                y: 180,
+                label:
+                  nextMode === 'MOUSE'
+                    ? 'MOUSE MODE 전환됨 (드래그: 커서 이동 · 탭: 좌클릭 · 우측/길게: 우클릭)'
+                    : 'MACRO MODE로 복귀했습니다.',
+                timestamp: Date.now(),
+              });
+            }}
+            title="클릭하여 매크로 모드와 마우스 모드를 전환합니다"
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
               displayMode === 'MOUSE'
-                ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/50'
-                : 'bg-slate-200 text-slate-700'
+                ? 'bg-cyan-950 text-cyan-300 border border-cyan-500/50 hover:bg-cyan-900'
+                : 'bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300'
             }`}
           >
             {displayMode === 'MOUSE' ? (
               <>
                 <MousePointer2 className="w-3 h-3 text-cyan-400" />
-                <span>MOUSE MODE</span>
+                <span>MOUSE MODE (클릭 시 매크로)</span>
               </>
             ) : (
-              <span>MACRO MODE</span>
+              <>
+                <MousePointer2 className="w-3 h-3 text-slate-500" />
+                <span>MACRO MODE (클릭 시 마우스)</span>
+              </>
             )}
-          </span>
+          </button>
         </div>
         <div className="flex items-center gap-3 shrink-0">
           <span className="font-mono tabular-nums whitespace-nowrap">
@@ -1377,18 +1399,64 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
 
       {/* Live Visual Response Bar for Mouse Mode */}
       {displayMode === 'MOUSE' && (
-        <div className="w-full mt-3 px-3.5 py-2.5 rounded-md border bg-slate-900 border-cyan-500/40 text-cyan-100 text-xs">
-          <div className="flex items-center justify-between gap-2 font-semibold">
+        <div className="w-full mt-3 px-3.5 py-2.5 rounded-md border bg-slate-900 border-cyan-500/40 text-cyan-100 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
             <span className="text-cyan-300 flex items-center gap-1.5">
               <MousePointer2 className="w-3.5 h-3.5" />
               <span>USB HID 마우스 모드 활성 (360×360 원형 터치패드)</span>
             </span>
             <span className="font-mono text-[11px] text-purple-300">
-              중앙 3회 연속 터치 → 매크로 복귀
+              중앙 3회 연속 터치 또는 상단 배지 클릭 → 매크로 복귀
             </span>
           </div>
-          <div className="mt-1 font-mono text-xs text-slate-300 truncate">
+          <div className="font-mono text-xs text-slate-300 truncate">
             {mouseFeedback.label}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() =>
+                setMouseFeedback({
+                  kind: 'LEFT_CLICK',
+                  dx: 0,
+                  dy: 0,
+                  x: 180,
+                  y: 180,
+                  label: 'LEFT_CLICK 테스트 전송됨',
+                  timestamp: Date.now(),
+                })
+              }
+              className="px-2 py-1 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 border border-cyan-500/40 font-medium"
+            >
+              좌클릭 테스트
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setMouseFeedback({
+                  kind: 'RIGHT_CLICK',
+                  dx: 0,
+                  dy: 0,
+                  x: 180,
+                  y: 180,
+                  label: 'RIGHT_CLICK 테스트 전송됨',
+                  timestamp: Date.now(),
+                })
+              }
+              className="px-2 py-1 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 border border-cyan-500/40 font-medium"
+            >
+              우클릭 테스트
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDisplayMode('MACRO');
+                setCenterTapProgress(0);
+              }}
+              className="ml-auto px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-medium"
+            >
+              매크로 모드로 복귀
+            </button>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   AppWindow,
@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Folder,
   FolderOpen,
+  Keyboard,
   Link2,
   Play,
   Plus,
@@ -22,7 +23,7 @@ import {
   ModifierKey,
   ProgramLaunchTestResult,
 } from '../shared/types';
-import { CANONICAL_KEYS, MODIFIER_LABELS } from '../shared/keycodes';
+import { CANONICAL_KEYS, getKeySpec, MODIFIER_LABELS } from '../shared/keycodes';
 import {
   extractProgramNameFromPath,
   formatProgramArgs,
@@ -146,6 +147,90 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
   const [modeAutoSwitchNote, setModeAutoSwitchNote] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [testResult, setTestResult] = useState<MacroExecutionResult | null>(null);
+  const [isRecordingSequence, setIsRecordingSequence] = useState(false);
+  const [recordingStepIndex, setRecordingStepIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isRecordingSequence && recordingStepIndex === null) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore pure modifier presses until the main key is pressed
+      if (
+        e.key === 'Control' ||
+        e.key === 'Shift' ||
+        e.key === 'Alt' ||
+        e.key === 'Meta'
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const spec = getKeySpec(e.code);
+      if (!spec) {
+        setFeedback({
+          type: 'err',
+          text: `지원되지 않는 키입니다: ${e.code} (${e.key}). 목록에 있는 키를 입력해 주세요.`,
+        });
+        return;
+      }
+
+      const modifiers: ModifierKey[] = [];
+      if (e.ctrlKey) modifiers.push('CTRL');
+      if (e.shiftKey) modifiers.push('SHIFT');
+      if (e.altKey) modifiers.push('ALT');
+      if (e.metaKey) modifiers.push('WIN');
+
+      const nextType = modifiers.length > 0 ? MacroStepType.KEY_COMBO : MacroStepType.KEY_TAP;
+
+      if (recordingStepIndex !== null) {
+        setDraftSteps((prev) =>
+          prev.map((s, idx) =>
+            idx === recordingStepIndex
+              ? {
+                  ...s,
+                  type: nextType,
+                  key: spec.code,
+                  modifiers: modifiers.length > 0 ? modifiers : undefined,
+                }
+              : s
+          )
+        );
+        setRecordingStepIndex(null);
+        setFeedback({
+          type: 'ok',
+          text: `${recordingStepIndex + 1}단계 키가 ${
+            modifiers.length > 0 ? `${modifiers.map((m) => MODIFIER_LABELS[m]).join('+')}+` : ''
+          }${spec.label} (${spec.code})로 설정되었습니다.`,
+        });
+        return;
+      }
+
+      if (isRecordingSequence) {
+        setDraftSteps((prev) => {
+          if (prev.length >= 32) {
+            setIsRecordingSequence(false);
+            setFeedback({ type: 'err', text: '최대 32단계까지만 녹화할 수 있습니다.' });
+            return prev;
+          }
+          const newId = `step_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          return [
+            ...prev,
+            {
+              id: newId,
+              type: nextType,
+              key: spec.code,
+              modifiers: modifiers.length > 0 ? modifiers : undefined,
+            },
+          ];
+        });
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isRecordingSequence, recordingStepIndex]);
 
   const hasLaunchAppStep = useMemo(
     () => macroHasLaunchApp({ steps: draftSteps }),
@@ -753,6 +838,21 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={() => {
+                    setRecordingStepIndex(null);
+                    setIsRecordingSequence((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 border transition-colors ${
+                    isRecordingSequence
+                      ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                      : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                  }`}
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  <span>{isRecordingSequence ? '녹화 중지 (키 입력 중...)' : '실제 키 입력 녹화'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => addStep(MacroStepType.KEY_TAP)}
                   className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
                 >
@@ -939,6 +1039,23 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                                 </option>
                               ))}
                             </select>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsRecordingSequence(false);
+                                setRecordingStepIndex((prev) => (prev === idx ? null : idx));
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                                recordingStepIndex === idx
+                                  ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                              }`}
+                              title="키보드에서 실제 키나 단축키를 눌러 이 단계에 바로 등록합니다"
+                            >
+                              <Keyboard className="w-3.5 h-3.5" />
+                              <span>{recordingStepIndex === idx ? '키를 누르세요...' : '직접 입력'}</span>
+                            </button>
                           </>
                         )}
 
