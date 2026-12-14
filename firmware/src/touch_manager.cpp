@@ -236,34 +236,12 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
           }
         }
 
-        if (inCenter) {
-          // Track rapid center 3-tap for switching Macro Mode -> Mouse Mode
-          if (_pendingTapCount > 0 && _pendingTapsInCenter && (now - _lastTapUpMs) <= MULTI_TAP_WINDOW_MS) {
-            _pendingTapCount++;
-          } else {
-            _pendingTapCount = 1;
-            _pendingTapsInCenter = true;
-          }
-          _lastTapUpMs = now;
-          _lastTapX = _downX;
-          _lastTapY = _downY;
-
-          if (_pendingTapCount >= 3) {
-            _pendingTapCount = 0;
-            _pendingTapsInCenter = false;
-            _mode = ControllerInputMode::MOUSE_MODE;
-            evt.type = TouchGestureType::MODE_TOGGLED;
-            evt.currentMode = _mode;
-            evt.x = _downX;
-            evt.y = _downY;
-            return evt;
-          }
-        } else if (config.layout != "CUSTOM_ZONES") {
+        } else if (config.layout != "CUSTOM_ZONES" && !inCenter) {
           // Outer ring button press in radial Macro Mode
-          _pendingTapCount = 0;
-          _pendingTapsInCenter = false;
           int slot = hitTest(_downX, _downY, config.layout);
           if (slot >= 1 && (now - _lastTriggerMs) >= TOUCH_DEBOUNCE_MS) {
+            _pendingTapCount = 0;
+            _pendingTapsInCenter = false;
             _lastTriggerMs = now;
             evt.type = TouchGestureType::MACRO_BUTTON_PRESS;
             evt.pressedSlot = slot;
@@ -271,6 +249,28 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
             evt.y = _downY;
             return evt;
           }
+        }
+
+        // Empty space (no macro configured) or center: 3-tap switches to Mouse Mode
+        if (_pendingTapCount > 0 && _pendingTapsInCenter && (now - _lastTapUpMs) <= MULTI_TAP_WINDOW_MS) {
+          _pendingTapCount++;
+        } else {
+          _pendingTapCount = 1;
+          _pendingTapsInCenter = true;
+        }
+        _lastTapUpMs = now;
+        _lastTapX = _downX;
+        _lastTapY = _downY;
+
+        if (_pendingTapCount >= 3) {
+          _pendingTapCount = 0;
+          _pendingTapsInCenter = false;
+          _mode = ControllerInputMode::MOUSE_MODE;
+          evt.type = TouchGestureType::MODE_TOGGLED;
+          evt.currentMode = _mode;
+          evt.x = _downX;
+          evt.y = _downY;
+          return evt;
         }
       } else {
         // MOUSE_MODE short tap: buffer within MULTI_TAP_WINDOW_MS to distinguish 1x, 2x, 3x(center)

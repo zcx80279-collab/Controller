@@ -412,61 +412,61 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
         profile.macroSlots?.find((s) => s.slotIndex === (profile.activeMacroSlotIndex ?? 1))?.layout ??
         profile.layout;
 
+      let hitSlot: number | null = null;
       if (currentPageLayout === LayoutPreset.CUSTOM_ZONES) {
-        const customSlot = hitTestCustomZones(pState.downX, pState.downY, profile.buttons);
-        if (customSlot !== null) {
+        hitSlot = hitTestCustomZones(pState.downX, pState.downY, profile.buttons);
+      } else if (!inCenter) {
+        hitSlot = hitTestCircularDisplay(pState.downX, pState.downY, profile.layout);
+      }
+
+      if (hitSlot !== null) {
+        const hitButton = profile.buttons.find((b) => b.slotIndex === hitSlot);
+        const hasMacro = Boolean(hitButton && hitButton.enabled && hitButton.macroId);
+        if (hasMacro || currentPageLayout !== LayoutPreset.CUSTOM_ZONES) {
           clearPendingTaps();
-          triggerSlotInteraction(customSlot);
+          triggerSlotInteraction(hitSlot);
           return;
         }
       }
 
-      if (inCenter) {
-        if (tBuf.timerId !== null) {
-          window.clearTimeout(tBuf.timerId);
-          tBuf.timerId = null;
-        }
+      // Empty space (no macro configured) or center: 3-tap switches to Mouse Mode
+      if (tBuf.timerId !== null) {
+        window.clearTimeout(tBuf.timerId);
+        tBuf.timerId = null;
+      }
 
-        if (withinTimeWindow && tBuf.allInCenter && withinDistWindow) {
-          tBuf.count += 1;
-        } else {
-          tBuf.count = 1;
-          tBuf.allInCenter = true;
-        }
-        tBuf.lastUpAtMs = now;
-        tBuf.lastX = pState.downX;
-        tBuf.lastY = pState.downY;
-        setCenterTapProgress(tBuf.count);
-
-        if (tBuf.count >= 3) {
-          // Rapid 3-tap in center -> Switch to Mouse Mode without triggering any macro
-          clearPendingTaps();
-          setDisplayMode('MOUSE');
-          setVirtualCursor({ x: CENTER_X, y: CENTER_Y });
-          setCursorTrail([]);
-          setMouseFeedback({
-            kind: 'MODE_ENTER',
-            label: '마우스 모드 전환 완료 (중앙 3회 터치 시 매크로 모드 복귀)',
-            dx: 0,
-            dy: 0,
-            x: CENTER_X,
-            y: CENTER_Y,
-            timestamp: now,
-          });
-          return;
-        }
-
-        tBuf.timerId = window.setTimeout(() => {
-          clearPendingTaps();
-        }, MULTI_TAP_WINDOW_MS);
+      if (withinTimeWindow && tBuf.allInCenter && withinDistWindow) {
+        tBuf.count += 1;
       } else {
-        // Outer button tap in Macro Mode
-        clearPendingTaps();
-        const slot = hitTestCircularDisplay(pState.downX, pState.downY, profile.layout);
-        if (slot !== null) {
-          triggerSlotInteraction(slot);
-        }
+        tBuf.count = 1;
+        tBuf.allInCenter = true;
       }
+      tBuf.lastUpAtMs = now;
+      tBuf.lastX = pState.downX;
+      tBuf.lastY = pState.downY;
+      setCenterTapProgress(tBuf.count);
+
+      if (tBuf.count >= 3) {
+        // Rapid 3-tap in empty space -> Switch to Mouse Mode without triggering any macro
+        clearPendingTaps();
+        setDisplayMode('MOUSE');
+        setVirtualCursor({ x: CENTER_X, y: CENTER_Y });
+        setCursorTrail([]);
+        setMouseFeedback({
+          kind: 'MODE_ENTER',
+          label: '마우스 모드 전환 완료 (빈 공간/중앙 3회 터치 시 매크로 모드 복귀)',
+          dx: 0,
+          dy: 0,
+          x: CENTER_X,
+          y: CENTER_Y,
+          timestamp: now,
+        });
+        return;
+      }
+
+      tBuf.timerId = window.setTimeout(() => {
+        clearPendingTaps();
+      }, MULTI_TAP_WINDOW_MS);
       return;
     }
 

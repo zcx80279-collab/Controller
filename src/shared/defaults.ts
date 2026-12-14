@@ -182,18 +182,6 @@ export function createDefaultConfig(): AppConfig {
       createdAt: now,
       updatedAt: now,
     },
-    {
-      id: 'macro-mouse-control',
-      name: '마우스 컨트롤 모드 전환',
-      description: '원형 화면을 터치패드 마우스 컨트롤 모드로 즉시 전환합니다.',
-      executionMode: MacroExecutionMode.PC_AGENT,
-      category: '시스템',
-      steps: [
-        { id: 'st-mouse', type: MacroStepType.SWITCH_TO_MOUSE_MODE },
-      ],
-      createdAt: now,
-      updatedAt: now,
-    },
   ];
 
   const defaultButtonsList = [

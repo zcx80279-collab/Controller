@@ -888,34 +888,6 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                   <AppWindow className="w-3.5 h-3.5" />
                   <span>+ Windows 프로그램 실행</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => addStep(MacroStepType.MOUSE_CLICK)}
-                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
-                >
-                  + 마우스 클릭
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addStep(MacroStepType.MOUSE_MOVE)}
-                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
-                >
-                  + 마우스 이동
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addStep(MacroStepType.MOUSE_SCROLL)}
-                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0"
-                >
-                  + 마우스 스크롤
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addStep(MacroStepType.SWITCH_TO_MOUSE_MODE)}
-                  className="px-2.5 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-md whitespace-nowrap shrink-0"
-                >
-                  + 마우스 모드 전환
-                </button>
               </div>
             </div>
 
@@ -1045,10 +1017,6 @@ export const MacroEditorPanel: React.FC<MacroEditorPanelProps> = ({
                           <option value={MacroStepType.KEY_COMBO}>키 조합</option>
                           <option value={MacroStepType.DELAY}>지연 시간 (ms)</option>
                           <option value={MacroStepType.LAUNCH_APP}>Windows 프로그램 실행</option>
-                          <option value={MacroStepType.MOUSE_CLICK}>마우스 클릭</option>
-                          <option value={MacroStepType.MOUSE_MOVE}>마우스 위치 이동</option>
-                          <option value={MacroStepType.MOUSE_SCROLL}>마우스 스크롤</option>
-                          <option value={MacroStepType.SWITCH_TO_MOUSE_MODE}>마우스 컨트롤 모드 전환</option>
                         </select>
 
                         {step.type === MacroStepType.SWITCH_TO_MOUSE_MODE && (
