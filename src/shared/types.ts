@@ -35,6 +35,7 @@ export enum MacroStepType {
   KEY_COMBO = 'KEY_COMBO',
   DELAY = 'DELAY',
   LAUNCH_APP = 'LAUNCH_APP',
+  OPEN_URL = 'OPEN_URL',
   MOUSE_CLICK = 'MOUSE_CLICK',
   MOUSE_MOVE = 'MOUSE_MOVE',
   MOUSE_SCROLL = 'MOUSE_SCROLL',
@@ -139,6 +140,8 @@ export interface MacroStep {
   appArgs?: string[];
   /** Optional working directory path (for LAUNCH_APP) */
   workingDir?: string;
+  /** Web page URL (for OPEN_URL) */
+  url?: string;
   /** Mouse button for MOUSE_CLICK */
   mouseButton?: 'LEFT' | 'RIGHT' | 'MIDDLE';
   /** Mouse action type for MOUSE_CLICK */

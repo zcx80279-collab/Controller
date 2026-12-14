@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'child_process';
+import { shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -420,6 +421,54 @@ export class WindowsMacroExecutor {
         continue;
       }
 
+      if (step.type === MacroStepType.OPEN_URL) {
+        const rawUrl = (step.url ?? '').trim();
+        if (!rawUrl) {
+          return {
+            success: false,
+            macroId: macro.id,
+            macroName: macro.name,
+            executedBy: 'PC_AGENT',
+            isSimulated: false,
+            stepsExecuted,
+            durationMs: Date.now() - start,
+            errorMessage: '웹 페이지 URL이 비어 있습니다.',
+            timestamp: new Date().toISOString(),
+          };
+        }
+        const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+        try {
+          const parsed = new URL(normalizedUrl);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new Error('http 또는 https 주소만 지원됩니다.');
+          }
+          await shell.openExternal(parsed.toString());
+        } catch (err) {
+          return {
+            success: false,
+            macroId: macro.id,
+            macroName: macro.name,
+            executedBy: 'PC_AGENT',
+            isSimulated: false,
+            stepsExecuted,
+            durationMs: Date.now() - start,
+            errorMessage: err instanceof Error ? err.message : '유효하지 않은 웹 페이지 URL입니다.',
+            timestamp: new Date().toISOString(),
+          };
+        }
+
+        traces.push({
+          stepIndex: i,
+          type: MacroStepType.OPEN_URL,
+          label: `웹 열기: ${normalizedUrl}`,
+          simulatedDelayMs: 50,
+          actualExecuted: true,
+        });
+        stepsExecuted++;
+        i++;
+        continue;
+      }
+
       // Standalone DELAY step (avoid spawning PowerShell when no keys follow immediately)
       if (step.type === MacroStepType.DELAY) {
         const ms = Math.min(10000, Math.max(10, Math.floor(Number(step.delayMs ?? 50))));
@@ -439,7 +488,11 @@ export class WindowsMacroExecutor {
       // Collect contiguous key/delay steps until next LAUNCH_APP
       const batchStart = i;
       const batchSteps: MacroStep[] = [];
-      while (i < macro.steps.length && macro.steps[i].type !== MacroStepType.LAUNCH_APP) {
+      while (
+        i < macro.steps.length &&
+        macro.steps[i].type !== MacroStepType.LAUNCH_APP &&
+        macro.steps[i].type !== MacroStepType.OPEN_URL
+      ) {
         batchSteps.push(macro.steps[i]);
         i++;
       }

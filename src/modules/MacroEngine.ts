@@ -148,6 +148,21 @@ export class MacroEngine {
         } else {
           totalDelayMs += ms;
         }
+      } else if (step.type === MacroStepType.OPEN_URL) {
+        const rawUrl = (step.url ?? '').trim();
+        if (!rawUrl) {
+          errors.push(`${idx + 1}단계: 웹 페이지 URL을 입력해 주세요.`);
+        } else {
+          const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+          try {
+            const parsed = new URL(normalized);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+              errors.push(`${idx + 1}단계: http:// 또는 https:// 주소만 지원됩니다.`);
+            }
+          } catch {
+            errors.push(`${idx + 1}단계: 유효한 웹 페이지 URL 형식이 아닙니다.`);
+          }
+        }
       } else if (step.type === MacroStepType.LAUNCH_APP) {
         const pathCheck = validateWindowsExecutablePath(step.appPath);
         if (!pathCheck.valid && pathCheck.error) {
@@ -211,6 +226,10 @@ export class MacroEngine {
   public formatStepLabel(step: MacroStep): string {
     if (step.type === MacroStepType.DELAY) {
       return `${step.delayMs ?? 0}ms 대기`;
+    }
+    if (step.type === MacroStepType.OPEN_URL) {
+      const rawUrl = (step.url ?? '').trim();
+      return rawUrl ? `웹 열기: ${rawUrl}` : '웹 열기: URL 미지정';
     }
     if (step.type === MacroStepType.LAUNCH_APP) {
       const displayName =

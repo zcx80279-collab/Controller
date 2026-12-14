@@ -225,9 +225,15 @@ export function App() {
         currentConfig.profiles.find((p) => p.id === currentConfig.activeProfileId) ??
         currentConfig.profiles[0];
 
-      // Resolve macro against current active profile slot first (supports profile switching cleanly)
+      // Use the device-reported macroId first so multi-page swipes on the device
+      // always execute the macro from the device's actual active page, even if
+      // the PC UI is currently viewing a different page.
       let resolvedMacroId: string | null = macroId;
-      if (slot >= 0 && currentActiveProfile) {
+      const directMacro = resolvedMacroId
+        ? currentConfig.macros.find((m) => m.id === resolvedMacroId)
+        : undefined;
+
+      if (!directMacro && slot >= 0 && currentActiveProfile) {
         const slotBtn = currentActiveProfile.buttons.find((b) => b.slotIndex === slot);
         if (slotBtn) {
           if (!slotBtn.enabled) {
@@ -235,14 +241,6 @@ export function App() {
             diagnostics.log(LogLevel.WARN, 'MacroEngine', msg);
             showToast('err', msg);
             return;
-          }
-          if (slotBtn.macroId !== macroId) {
-            diagnostics.log(
-              LogLevel.WARN,
-              'MacroEngine',
-              `기기 이벤트 매크로 ID(${macroId})가 현재 PC 활성 프로필("${currentActiveProfile.name}") 슬롯 ${slot} 설정과 달라 PC 활성 프로필 기준으로 실행합니다.`,
-              '기기 화면 동기화를 위해 "기기에 적용"을 실행해 주세요.'
-            );
           }
           resolvedMacroId = slotBtn.macroId;
         }
@@ -537,32 +535,46 @@ export function App() {
           </div>
         </div>
 
-        <div className="hidden md:flex items-center gap-2 text-xs text-slate-500 truncate">
-          <span>활성 프로필: {activeProfile.name}</span>
+        <div className="hidden md:flex items-center gap-2 text-xs truncate">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium">
+            <span className="text-slate-400">프로필</span>
+            <span>{activeProfile.name}</span>
+          </span>
           {activePresetStatus.preset && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className={activePresetStatus.isModified ? 'text-amber-700' : 'text-blue-700 font-medium'}>
-                프리셋: {activePresetStatus.preset.name}
-                {activePresetStatus.isModified ? ' (수정됨)' : ''}
-              </span>
-            </>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium ${
+                activePresetStatus.isModified
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+              }`}
+            >
+              프리셋: {activePresetStatus.preset.name}
+              {activePresetStatus.isModified ? ' (수정됨)' : ''}
+            </span>
           )}
-          <span aria-hidden="true">·</span>
-          <span className={isDeviceConnected ? 'text-green-700 font-medium' : 'text-slate-600'}>
-            USB: {isDeviceConnected ? deviceSnapshot.deviceInfo?.deviceName ?? '연결됨' : '미연결'}
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium border ${
+              isDeviceConnected
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-50 text-slate-500 border-slate-200'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isDeviceConnected ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
+            {isDeviceConnected ? deviceSnapshot.deviceInfo?.deviceName ?? 'USB 연결됨' : 'USB 미연결'}
           </span>
           {isTestMode && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-700 font-semibold">Test Mode</span>
-            </>
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-semibold">
+              Test Mode
+            </span>
           )}
           {hasUnsavedChanges && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-700 font-medium">저장 안 됨</span>
-            </>
+            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+              저장 안 됨
+            </span>
           )}
         </div>
 
