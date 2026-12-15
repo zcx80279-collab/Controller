@@ -7,6 +7,8 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -32,6 +34,14 @@ jobs:
 
       - name: Build Windows x64 NSIS installer
         run: npm run dist:win
+
+      - name: Upload Windows installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: RoundMacroController V2 (Build ${{ github.run_number }})
+          files: release/*.exe
+          prerelease: true
 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
