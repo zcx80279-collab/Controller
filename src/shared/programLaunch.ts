@@ -255,6 +255,15 @@ export function normalizeMacroStep(step: MacroStep): MacroStep {
     };
   }
 
+  if (step.type === MacroStepType.OPEN_URL) {
+    return {
+      id: step.id,
+      type: step.type,
+      url: step.url?.trim() ?? '',
+      ...(delayAfterMs !== undefined ? { delayAfterMs } : {}),
+    };
+  }
+
   if (step.type !== MacroStepType.LAUNCH_APP) {
     return {
       id: step.id,
