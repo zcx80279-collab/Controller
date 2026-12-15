@@ -139,6 +139,11 @@ export class ConfigManager {
               ) {
                 errors.push(`매크로 "${m.name}"의 실행 인수 형식이 올바르지 않습니다.`);
               }
+            } else if (st.type === MacroStepType.OPEN_URL) {
+              const rawUrl = (st.url ?? '').trim();
+              if (!rawUrl) {
+                errors.push(`매크로 "${m.name}": 웹 페이지 URL을 입력해 주세요.`);
+              }
             } else if (
               st.type === MacroStepType.MOUSE_CLICK ||
               st.type === MacroStepType.MOUSE_MOVE ||
