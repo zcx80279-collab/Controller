@@ -1,12 +1,16 @@
-name: Build Windows Installer
+name: Build Macro Keyboard (Windows)
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'keytest/**'
+    paths:
+      - 'macro-keyboard/**'
+      - '.github/workflows/macro-keyboard-build.yml'
+
+defaults:
+  run:
+    working-directory: macro-keyboard
 
 jobs:
   build-windows:
@@ -24,6 +28,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: macro-keyboard/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -40,6 +45,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MacroKeyboard-Windows-x64-Installer
-          path: release/*.exe
+          path: macro-keyboard/release/*.exe
           if-no-files-found: error
           retention-days: 30

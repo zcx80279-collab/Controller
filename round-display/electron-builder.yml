@@ -1,0 +1,35 @@
+appId: com.roundmacrocontroller.v2
+productName: RoundMacroController V2
+copyright: Copyright © 2026 RoundMacroController V2
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+extraResources:
+  - from: firmware
+    to: firmware
+    filter:
+      - platformio.ini
+      - partitions_16mb.csv
+      - src/**/*
+      - include/**/*
+      - scripts/**/*
+asarUnpack:
+  - "**/node_modules/@serialport/**"
+  - "**/node_modules/serialport/**"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  requestedExecutionLevel: asInvoker
+publish: null
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: RoundMacroController V2
+  uninstallDisplayName: RoundMacroController V2
