@@ -1,7 +1,11 @@
-name: Build Windows Installer
+name: Build Round Display (Windows)
 
 on:
   workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: round-display
 
 jobs:
   build-windows:
@@ -40,7 +44,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: RoundMacroController V2 (Build ${{ github.run_number }})
-          files: release/*.exe
+          files: round-display/release/*.exe
           prerelease: true
 
       - name: Upload Windows installer artifact
@@ -48,6 +52,6 @@ jobs:
         with:
           name: RoundMacroController-V2-Windows-x64-Installer
           path: |
-            release/*.exe
+            round-display/release/*.exe
           if-no-files-found: error
           retention-days: 30

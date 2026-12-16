@@ -1,0 +1,50 @@
+name: Build Macro Keyboard (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'macro-keyboard/**'
+      - '.github/workflows/macro-keyboard-build.yml'
+
+defaults:
+  run:
+    working-directory: macro-keyboard
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: macro-keyboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check renderer and Electron
+        run: |
+          npm run lint
+          npm run build:electron
+
+      - name: Build Windows x64 NSIS installer
+        run: npm run dist:win
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacroKeyboard-Windows-x64-Installer
+          path: macro-keyboard/release/*.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>매크로 키보드 입력 테스트</title>
+<style>
+  body { font-family: system-ui, "Malgun Gothic", sans-serif; background:#15161a; color:#e6e6e6; margin:0; padding:20px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.hint { color:#9aa; font-size:13px; margin:4px 0 16px; line-height:1.5; }
+  .grid { display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; max-width:720px; }
+  .cell { border:1px solid #333; border-radius:8px; padding:10px 6px; text-align:center; background:#1e2026; font-size:14px; transition:background .1s; }
+  .cell small { display:block; color:#778; font-size:11px; margin-top:2px; }
+  .cell.seen { border-color:#3a7; }
+  .cell.down { background:#2b8a5a; color:#fff; }
+  h2 { font-size:14px; margin:20px 0 8px; color:#bcd; }
+  .other { max-width:720px; display:flex; flex-wrap:wrap; gap:6px; }
+  .tag { background:#262a33; border:1px solid #3a4050; border-radius:6px; padding:4px 8px; font-size:13px; }
+  table { border-collapse:collapse; width:100%; max-width:720px; font-size:12px; font-family:Consolas, monospace; }
+  th, td { border-bottom:1px solid #2a2d35; padding:4px 6px; text-align:left; }
+  th { color:#8ab; position:sticky; top:0; background:#15161a; }
+  .wrap { max-height:300px; overflow:auto; max-width:720px; border:1px solid #2a2d35; border-radius:6px; }
+  button { background:#2a2f3a; color:#ddd; border:1px solid #3a4050; border-radius:6px; padding:6px 12px; cursor:pointer; }
+</style>
+</head>
+<body>
+<h1>매크로 키보드 입력 테스트</h1>
+<p class="hint">이 창을 클릭해 포커스를 준 뒤 키보드의 키와 노브를 눌러보세요.<br>
+F13~F24가 들어오면 칸이 초록색으로 켜지고, 그 외 키(노브 등)는 아래 "기타 감지된 키"와 로그에 찍힙니다.<br>
+※ 브라우저가 가로채는 키(F5, F11 등)는 기본 동작을 막아두었습니다. 볼륨/재생 같은 미디어 키는 브라우저에 안 잡힐 수 있습니다.</p>
+
+<h2>F13 ~ F24</h2>
+<div class="grid" id="grid"></div>
+
+<h2>기타 감지된 키 (노브 등) <button id="clear">초기화</button></h2>
+<div class="other" id="other"></div>
+
+<h2>로그</h2>
+<div class="wrap"><table>
+  <thead><tr><th>시간</th><th>이벤트</th><th>key</th><th>code</th><th>keyCode</th><th>repeat</th><th>수정키</th></tr></thead>
+  <tbody id="log"></tbody>
+</table></div>
+
+<script>
+const grid = document.getElementById('grid');
+const other = document.getElementById('other');
+const log = document.getElementById('log');
+const cells = {};
+for (let i = 13; i <= 24; i++) {
+  const d = document.createElement('div');
+  d.className = 'cell';
+  d.innerHTML = `F${i}<small>-</small>`;
+  grid.appendChild(d);
+  cells['F' + i] = d;
+}
+const seenOther = {};
+const t0 = performance.now();
+
+function handle(e) {
+  const down = e.type === 'keydown';
+  e.preventDefault();
+  const name = e.code || e.key;
+  const cell = cells[e.code] || cells[e.key];
+  if (cell) {
+    cell.classList.toggle('down', down);
+    cell.classList.add('seen');
+    if (down && !e.repeat) {
+      const n = (+cell.dataset.n || 0) + 1;
+      cell.dataset.n = n;
+      cell.querySelector('small').textContent = n + '회';
+    }
+  } else if (!seenOther[name]) {
+    seenOther[name] = true;
+    const t = document.createElement('span');
+    t.className = 'tag';
+    t.textContent = `${name} (key=${e.key}, keyCode=${e.keyCode})`;
+    other.appendChild(t);
+  }
+  const mods = ['ctrlKey','shiftKey','altKey','metaKey'].filter(k => e[k]).map(k => k.replace('Key','')).join('+') || '-';
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${((performance.now()-t0)/1000).toFixed(2)}s</td><td>${down?'↓ down':'↑ up'}</td><td>${e.key}</td><td>${e.code}</td><td>${e.keyCode}</td><td>${e.repeat}</td><td>${mods}</td>`;
+  log.insertBefore(tr, log.firstChild);
+  while (log.children.length > 200) log.removeChild(log.lastChild);
+}
+window.addEventListener('keydown', handle);
+window.addEventListener('keyup', handle);
+document.getElementById('clear').onclick = () => {
+  other.innerHTML = ''; log.innerHTML = '';
+  for (const k in seenOther) delete seenOther[k];
+  Object.values(cells).forEach(c => { c.classList.remove('seen','down'); c.dataset.n = 0; c.querySelector('small').textContent = '-'; });
+};
+</script>
+</body>
+</html>

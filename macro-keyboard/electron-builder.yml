@@ -1,0 +1,24 @@
+appId: com.macrokeyboard.k12n2
+productName: 12키 매크로 키보드
+copyright: Copyright © 2026 12키 매크로 키보드
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  requestedExecutionLevel: asInvoker
+publish: null
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 12키 매크로 키보드
+  uninstallDisplayName: 12키 매크로 키보드
