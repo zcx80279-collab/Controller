@@ -1,24 +1,13 @@
-appId: com.roundmacrocontroller.v2
-productName: RoundMacroController V2
-copyright: Copyright © 2026 RoundMacroController V2
+appId: com.macrokeyboard.k12n2
+productName: 12키 매크로 키보드
+copyright: Copyright © 2026 12키 매크로 키보드
 directories:
   output: release
 files:
   - dist/**/*
   - dist-electron/**/*
   - package.json
-extraResources:
-  - from: firmware
-    to: firmware
-    filter:
-      - platformio.ini
-      - partitions_16mb.csv
-      - src/**/*
-      - include/**/*
-      - scripts/**/*
-asarUnpack:
-  - "**/node_modules/@serialport/**"
-  - "**/node_modules/serialport/**"
+
 win:
   target:
     - target: nsis
@@ -31,5 +20,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: RoundMacroController V2
-  uninstallDisplayName: RoundMacroController V2
+  shortcutName: 12키 매크로 키보드
+  uninstallDisplayName: 12키 매크로 키보드
