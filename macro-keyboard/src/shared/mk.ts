@@ -77,6 +77,16 @@ export function createDefaultSlots(): MkSlot[] {
   return slots;
 }
 
+/** "키보드에 쓰기"가 써 넣는 값과 같은 받을 키: 키 F13~F24, 노브 Ctrl+Alt+F13~F18 */
+export function withProgrammedKeys(slots: MkSlot[], includeKnobs: boolean): MkSlot[] {
+  const defaults = createDefaultSlots();
+  let knob = 13;
+  return slots.map((s, i) => {
+    if (s.group === 'key') return { ...s, accelerator: defaults[i].accelerator };
+    return includeKnobs ? { ...s, accelerator: `Ctrl+Alt+F${knob++}` } : s;
+  });
+}
+
 export function createDefaultConfig(): MkConfig {
   return { version: 1, enabled: true, slots: createDefaultSlots(), approvedExecutables: [] };
 }
@@ -126,6 +136,8 @@ export function codeToAcceleratorKey(code: string): string | null {
 export interface MkApi {
   load(): Promise<MkConfig>;
   save(config: MkConfig): Promise<MkSaveResult>;
+  programKeyboard(includeKnobs: boolean): Promise<{ ok: boolean; error?: string }>;
+  setCapture(on: boolean): Promise<void>;
   runSlot(slotId: string): Promise<MacroExecutionResult | null>;
   pickExecutable(): Promise<string | null>;
   onFired(cb: (evt: MkFiredEvent) => void): () => void;

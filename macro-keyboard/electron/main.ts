@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron';
 import * as path from 'path';
 import { MacroExecutionResult, MacroStepType } from '../src/shared/types';
 import { MkConfig, MkFiredEvent, MkSaveResult } from '../src/shared/mk';
@@ -6,6 +6,8 @@ import { normalizeWindowsPathForMatch } from '../src/shared/programLaunch';
 import { WindowsMacroExecutor } from './services/WindowsMacroExecutor';
 import { MkConfigStore } from './services/MkConfigStore';
 import { HotkeyService } from './services/HotkeyService';
+import { keySender } from './services/KeySender';
+import { programKeyboard } from './services/KeyboardProgrammer';
 
 let mainWindow: BrowserWindow | null = null;
 let store: MkConfigStore;
@@ -104,15 +106,37 @@ if (!app.requestSingleInstanceLock()) {
     store = new MkConfigStore(app.getPath('userData'));
     config = store.load();
     hotkeys.apply(config);
+    keySender.warmUp();
 
     ipcMain.handle('mk:load', () => config);
 
+    // 키 감지 중에는 전역 단축키를 풀어야 눌린 키가 화면까지 전달된다
+    ipcMain.handle('mk:capture', (_evt, on: boolean) => {
+      if (on) hotkeys.unregisterAll();
+      else hotkeys.apply(config);
+    });
+
     ipcMain.handle('mk:save', (_evt, next: MkConfig): MkSaveResult => {
-      const saved = store.save(next);
+      // 승인 목록은 main 프로세스만 관리한다 (화면이 들고 있는 값은 파일 선택 전의 것일 수 있음)
+      const saved = store.save({ ...next, approvedExecutables: config.approvedExecutables });
       if (!saved.ok) return { ok: false, error: saved.error, registration: [] };
       config = store.load();
       const registration = hotkeys.apply(config);
       return { ok: true, registration };
+    });
+
+    ipcMain.handle('mk:programKeyboard', async (_evt, includeKnobs: boolean) => {
+      if (!mainWindow) return { ok: false, error: '창이 없습니다.' };
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['취소', '키보드에 쓰기'],
+        defaultId: 0,
+        cancelId: 0,
+        message: includeKnobs ? '키 12개와 노브 2개의 설정을 덮어쓸까요?' : '키 12개의 설정을 덮어쓸까요?',
+        detail: '키보드에 저장된 기존 설정(레이어 1~3)은 읽어 둘 수 없어 되돌릴 수 없습니다.',
+      });
+      if (choice.response !== 1) return { ok: false, error: '취소했습니다.' };
+      return programKeyboard(includeKnobs === true);
     });
 
     ipcMain.handle('mk:run', (_evt, slotId: string) => runSlot(String(slotId)));
@@ -122,10 +146,18 @@ if (!app.requestSingleInstanceLock()) {
       const res = await dialog.showOpenDialog(mainWindow, {
         title: '실행할 프로그램 선택',
         properties: ['openFile'],
-        filters: [{ name: '실행 파일', extensions: ['exe', 'bat', 'cmd', 'lnk'] }],
+        filters: [{ name: '실행 파일', extensions: ['exe', 'lnk'] }],
       });
       if (res.canceled || res.filePaths.length === 0) return null;
-      const picked = res.filePaths[0];
+      let picked = res.filePaths[0];
+      // 바로가기(.lnk)는 실행기가 받지 않으므로 대상 실행 파일로 바꾼다
+      if (/\.lnk$/i.test(picked)) {
+        try {
+          picked = shell.readShortcutLink(picked).target;
+        } catch {
+          // 읽지 못하면 원래 경로를 두고, 실행 시 오류 메시지로 안내
+        }
+      }
       if (!approvedSet(config).has(normalizeWindowsPathForMatch(picked))) {
         config = { ...config, approvedExecutables: [...config.approvedExecutables, picked] };
         store.save(config);
@@ -142,6 +174,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     hotkeys.unregisterAll();
     globalShortcut.unregisterAll();
+    keySender.dispose();
   });
 
   app.on('window-all-closed', () => {

@@ -20,7 +20,13 @@ export class HotkeyService {
     const seen = new Map<string, string>();
     for (const slot of config.slots) {
       const accel = slot.accelerator.trim();
-      if (!accel) continue;
+      // 동작이 없는 슬롯은 등록하지 않는다 (볼륨 같은 미디어 키를 가로채지 않도록)
+      if (!accel || !slot.macro?.steps.length) continue;
+
+      if (/^[A-Za-z0-9]$/.test(accel)) {
+        results.push({ slotId: slot.id, accelerator: accel, ok: false, error: '일반 글자/숫자 키는 PC 타이핑을 막으므로 쓸 수 없습니다.' });
+        continue;
+      }
 
       const dup = seen.get(accel);
       if (dup) {
