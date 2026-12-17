@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   codeToAcceleratorKey,
   KEY_COLS,
@@ -8,6 +8,7 @@ import {
   MkFiredEvent,
   MkRegistrationStatus,
   MkSlot,
+  withProgrammedKeys,
 } from './shared/mk';
 import { CANONICAL_KEYS, MODIFIER_LABELS } from './shared/keycodes';
 import { MacroDefinition, MacroExecutionMode, MacroStep, MacroStepType, ModifierKey } from './shared/types';
@@ -71,6 +72,7 @@ export default function App() {
   const [log, setLog] = useState<string[]>([]);
   const [message, setMessage] = useState<string>('');
   const [learning, setLearning] = useState(false);
+  const [includeKnobs, setIncludeKnobs] = useState(false);
   const api = window.mk;
 
   const pushLog = useCallback((line: string) => {
@@ -103,17 +105,13 @@ export default function App() {
   );
 
   // 단축키 감지 모드: 다음 눌린 키를 선택한 슬롯에 할당
-  const learnRef = useRef(false);
-  learnRef.current = learning;
   useEffect(() => {
-    if (!learning) return;
+    if (!learning || !api) return;
+    void api.setCapture(true);
     const onKey = (e: KeyboardEvent) => {
-      if (['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) return;
       e.preventDefault();
-      const key = codeToAcceleratorKey(e.code);
-      if (!key) {
-        setMessage(`지원하지 않는 키입니다 (${e.code}). 목록에서 직접 고르세요.`);
-        setLearning(false);
+      if (/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code)) {
+        setMessage(`조합키 ${e.code} 감지됨. 이어지는 키를 기다리는 중…`);
         return;
       }
       const parts: string[] = [];
@@ -121,14 +119,30 @@ export default function App() {
       if (e.altKey) parts.push('Alt');
       if (e.shiftKey) parts.push('Shift');
       if (e.metaKey) parts.push('Super');
+      // 일부 장치는 code 가 비어 오므로 key 값으로 보완한다
+      const code = e.code || (/^\d$/.test(e.key) ? `Digit${e.key}` : /^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : e.key);
+      const key = codeToAcceleratorKey(code);
+      if (!key) {
+        setMessage(`지원하지 않는 키입니다 (code=${e.code || '없음'}, key=${e.key}, keyCode=${e.keyCode}). 목록에서 직접 고르세요.`);
+        setLearning(false);
+        return;
+      }
       parts.push(key);
-      updateSlot(selectedId, { accelerator: parts.join('+') });
-      setMessage(`${parts.join('+')} 감지됨`);
+      const accel = parts.join('+');
+      if (/^[A-Z0-9]$/.test(accel)) {
+        setMessage(`키보드가 일반 키 "${accel}" 를 보내고 있습니다. 제조사 소프트웨어에서 F13~F24 로 바꿔 주세요.`);
+      } else {
+        updateSlot(selectedId, { accelerator: accel });
+        setMessage(`${accel} 감지됨`);
+      }
       setLearning(false);
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [learning, selectedId, updateSlot]);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      void api.setCapture(false);
+    };
+  }, [api, learning, selectedId, updateSlot]);
 
   const save = async () => {
     if (!api || !config) return;
@@ -145,8 +159,25 @@ export default function App() {
     setMessage(failed.length ? `저장됨. 등록 실패 ${failed.length}개: ${failed.map((f) => `${f.accelerator}`).join(', ')}` : '저장되었고 단축키가 등록되었습니다.');
   };
 
+  // 키보드에 F13~F24를 써 넣고, 앱의 '받을 키'도 같은 값으로 맞춰 저장한다
+  const program = async () => {
+    if (!api || !config) return;
+    const res = await api.programKeyboard(includeKnobs);
+    if (!res.ok) {
+      setMessage(`키보드 쓰기 실패: ${res.error}`);
+      return;
+    }
+    const next: MkConfig = { ...config, slots: withProgrammedKeys(config.slots, includeKnobs) };
+    setConfig(next);
+    await api.save(next);
+    setDirty(false);
+    setMessage('키보드에 썼습니다. 실물 키를 눌러 확인하세요.');
+  };
+
   const test = async (slotId: string) => {
     if (!api) return;
+    // 실행은 저장된 설정 기준이므로 먼저 저장한다
+    if (dirty) await save();
     const r = await api.runSlot(slotId);
     pushLog(`[테스트 ${slotId}] ${r ? (r.success ? '성공' : `실패: ${r.errorMessage}`) : '비어 있음'}`);
   };
@@ -168,7 +199,7 @@ export default function App() {
         className={`rounded-xl border text-left p-3 transition ${compact ? 'min-w-28' : 'h-24'} ${active ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-300 bg-white hover:bg-slate-50'}`}
       >
         <div className="text-xs text-slate-500">{slot.label}</div>
-        <div className="font-mono text-sm font-semibold">{slot.accelerator || '(미할당)'}</div>
+        <div className={`font-mono text-sm font-semibold ${!slot.accelerator && slot.macro?.steps.length ? 'text-red-600' : ''}`}>{slot.accelerator || '(미할당)'}</div>
         <div className={`text-xs mt-1 truncate ${reg && !reg.ok ? 'text-red-600' : 'text-slate-600'}`}>{reg && !reg.ok ? reg.error : summarize(slot)}</div>
       </button>
     );
@@ -182,7 +213,23 @@ export default function App() {
           <input type="checkbox" checked={config.enabled} onChange={(e) => { setConfig({ ...config, enabled: e.target.checked }); setDirty(true); }} />
           단축키 수신
         </label>
-        <div className="flex-1 text-sm text-slate-600 truncate">{message}</div>
+        <div className="flex-1 text-sm text-slate-600">{message}</div>
+        <button
+          onClick={() => {
+            setConfig({ ...config, slots: withProgrammedKeys(config.slots, includeKnobs) });
+            setDirty(true);
+          }}
+          className="px-3 py-1.5 rounded-lg border text-sm hover:bg-slate-50"
+        >
+          받을 키 기본값 맞추기
+        </button>
+        <label className="flex items-center gap-1 text-sm">
+          <input type="checkbox" checked={includeKnobs} onChange={(e) => setIncludeKnobs(e.target.checked)} />
+          노브 포함
+        </label>
+        <button onClick={program} className="px-3 py-1.5 rounded-lg border border-amber-500 text-sm hover:bg-amber-50">
+          키보드에 쓰기
+        </button>
         <button onClick={save} className={`px-4 py-1.5 rounded-lg text-white text-sm ${dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-400'}`}>
           저장 및 적용{dirty ? ' *' : ''}
         </button>
@@ -235,8 +282,8 @@ export default function App() {
                     placeholder="예: F13, Ctrl+Shift+F14"
                     className="border rounded-lg px-2 py-1 font-mono text-sm w-52"
                   />
-                  <button onClick={() => { setLearning(true); setMessage('키보드의 해당 키(또는 노브)를 눌러주세요…'); }} className={`px-3 py-1 rounded-lg border text-sm ${learning ? 'bg-amber-100 border-amber-400' : 'hover:bg-slate-50'}`}>
-                    {learning ? '입력 대기 중…' : '키 감지'}
+                  <button onClick={() => { setLearning(!learning); setMessage(learning ? '감지를 취소했습니다.' : '키보드의 해당 키(또는 노브)를 눌러주세요…'); }} className={`px-3 py-1 rounded-lg border text-sm ${learning ? 'bg-amber-100 border-amber-400' : 'hover:bg-slate-50'}`}>
+                    {learning ? '입력 대기 중… (누르면 취소)' : '키 감지'}
                   </button>
                   <select value="" onChange={(e) => e.target.value && updateSlot(selected.id, { accelerator: e.target.value })} className="border rounded-lg px-2 py-1 text-sm">
                     <option value="">미디어 키 선택…</option>

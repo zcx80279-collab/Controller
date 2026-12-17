@@ -16,12 +16,14 @@
     "dist:win": "npm run build:renderer && npm run build:electron && electron-builder --win nsis --x64 --publish never --config electron-builder.yml",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron release server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "start": "npm run build:renderer && npm run build:electron && electron ."
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^0.546.0",
+    "node-hid": "^3.4.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0"
