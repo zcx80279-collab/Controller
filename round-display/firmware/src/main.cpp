@@ -26,6 +26,13 @@ static TouchManager       g_touch;
 static MacroEngine        g_macro;
 static DeviceManager      g_device;
 static DiagnosticsManager g_diagnostics;
+static PomodoroTimer      g_timer;
+static uint32_t           g_timerShownSecond = UINT32_MAX;
+
+static void renderTimerScreen() {
+  g_timerShownSecond = (g_timer.remainingMs(millis()) + 999) / 1000;
+  g_display.renderTimer(g_timer, &g_images, millis());
+}
 
 static unsigned long g_highlightResetAtMs = 0;
 static unsigned long g_pageIndicatorUntilMs = 0;
@@ -39,7 +46,9 @@ static void appendImageMetadata(JsonObject& data) {
 }
 
 static void renderCurrentMode(bool showPageIndicator = false) {
-  if (g_touch.getMode() == ControllerInputMode::MOUSE_MODE) {
+  if (g_touch.getMode() == ControllerInputMode::TIMER_MODE) {
+    renderTimerScreen();
+  } else if (g_touch.getMode() == ControllerInputMode::MOUSE_MODE) {
     g_display.renderMouseMode(g_config.getCurrent(), 180, 180, "TOUCHPAD");
   } else {
     g_display.render(g_config.getCurrent(), &g_images, -1, showPageIndicator);
@@ -257,7 +266,9 @@ void loop() {
     case TouchGestureType::MODE_TOGGLED:
       g_highlightResetAtMs = 0;
       g_pageIndicatorUntilMs = 0;
-      if (evt.currentMode == ControllerInputMode::MOUSE_MODE) {
+      if (evt.currentMode == ControllerInputMode::TIMER_MODE) {
+        renderTimerScreen();
+      } else if (evt.currentMode == ControllerInputMode::MOUSE_MODE) {
         g_display.renderMouseMode(cfg, 180, 180, "MOUSE MODE");
       } else {
         g_display.render(cfg, &g_images, -1, false);
@@ -309,9 +320,35 @@ void loop() {
       g_display.renderMouseMode(cfg, evt.x, evt.y, "RIGHT CLICK");
       break;
 
+    case TouchGestureType::TIMER_ADJUST:
+      if (g_timer.adjust(evt.dy)) renderTimerScreen();
+      break;
+
+    case TouchGestureType::TIMER_TAP:
+      g_timer.tap(millis());
+      renderTimerScreen();
+      break;
+
+    case TouchGestureType::TIMER_RESET:
+      g_timer.reset();
+      renderTimerScreen();
+      break;
+
     case TouchGestureType::NONE:
     default:
       break;
+  }
+
+  // Countdown: bring the timer forward when it finishes, otherwise redraw once per second
+  if (g_timer.update(millis())) {
+    g_highlightResetAtMs = 0;
+    g_pageIndicatorUntilMs = 0;
+    g_touch.setMode(ControllerInputMode::TIMER_MODE);
+    renderTimerScreen();
+  } else if (g_touch.getMode() == ControllerInputMode::TIMER_MODE &&
+             g_timer.state() == TimerState::RUNNING &&
+             (g_timer.remainingMs(millis()) + 999) / 1000 != g_timerShownSecond) {
+    renderTimerScreen();
   }
 
   // 4. Clear visual press highlight in Macro Mode without blocking

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "config_manager.h"
 #include "image_manager.h"
+#include "pomodoro_timer.h"
 
 class DisplayManager {
 public:
@@ -17,6 +18,7 @@ public:
       int16_t cursorX = 180,
       int16_t cursorY = 180,
       const char* actionLabel = "TOUCHPAD");
+  void renderTimer(const PomodoroTimer& timer, const ImageManager* imageMgr, uint32_t nowMs);
   void setPressedSlot(
       const FirmwareDeviceConfig& config,
       const ImageManager* imageMgr,
