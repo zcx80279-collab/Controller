@@ -15,6 +15,8 @@ public static class RmcWinInput {
   public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")]
   public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  [DllImport("user32.dll")]
+  public static extern short GetAsyncKeyState(int vKey);
   public static void SendKey(byte vk, bool keyUp) {
     uint flags = 0;
     if ((vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C) flags |= 0x0001;
@@ -25,6 +27,9 @@ public static class RmcWinInput {
 "@
 while ($null -ne ($plan = [Console]::In.ReadLine())) {
   try {
+    foreach ($held in 0x10, 0x11, 0x12, 0x5B, 0x5C) {
+      if ([RmcWinInput]::GetAsyncKeyState($held) -band 0x8000) { [RmcWinInput]::SendKey([byte]$held, $true) }
+    }
     foreach ($item in $plan.Split(';')) {
       if ([string]::IsNullOrWhiteSpace($item)) { continue }
       $parts = $item.Split(':')

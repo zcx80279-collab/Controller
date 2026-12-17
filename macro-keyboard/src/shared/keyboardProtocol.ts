@@ -8,9 +8,10 @@ export const KEYBOARD_PRODUCT_ID = 0x8840;
 
 const MESSAGE_SIZE = 64;
 const LAYERS = 3;
-const HID_F13 = 0x68;
-const CTRL = 0x01;
-const ALT = 0x04;
+// 블루투스 모드는 F13~F24(0x68~)를 전달하지 못해 일반 범위의 키를 조합키와 함께 쓴다
+const HID_F1 = 0x3a;
+const HID_DIGIT1 = 0x1e;
+const CTRL_SHIFT_ALT = 0x01 | 0x02 | 0x04;
 
 export interface KeyBinding {
   keyId: number;
@@ -18,19 +19,19 @@ export interface KeyBinding {
   hidCode: number;
 }
 
-/** 키 12개 → F13~F24 */
+/** 키 12개 → Ctrl+Alt+Shift+F1~F12 */
 export function keyBindings(): KeyBinding[] {
-  return Array.from({ length: 12 }, (_, i) => ({ keyId: i + 1, modifiers: 0, hidCode: HID_F13 + i }));
+  return Array.from({ length: 12 }, (_, i) => ({ keyId: i + 1, modifiers: CTRL_SHIFT_ALT, hidCode: HID_F1 + i }));
 }
 
 /**
- * 노브 2개 → Ctrl+Alt+F13~F18.
+ * 노브 2개 → Ctrl+Alt+Shift+1~6.
  * 순서는 앱 슬롯(좌회전, 우회전, 누름)이고, 키보드의 ID 순서는 좌회전/누름/우회전이다.
  */
 export function knobBindings(): KeyBinding[] {
   const idOffsets = [0, 2, 1];
   return [0, 1].flatMap((knob) =>
-    idOffsets.map((offset, i) => ({ keyId: 16 + 3 * knob + offset, modifiers: CTRL | ALT, hidCode: HID_F13 + knob * 3 + i })),
+    idOffsets.map((offset, i) => ({ keyId: 16 + 3 * knob + offset, modifiers: CTRL_SHIFT_ALT, hidCode: HID_DIGIT1 + knob * 3 + i })),
   );
 }
 

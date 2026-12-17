@@ -11,6 +11,7 @@ import {
   withProgrammedKeys,
 } from './shared/mk';
 import { CANONICAL_KEYS, MODIFIER_LABELS } from './shared/keycodes';
+import { summarize } from './shared/summary';
 import { MacroDefinition, MacroExecutionMode, MacroStep, MacroStepType, ModifierKey } from './shared/types';
 
 const MODIFIERS: ModifierKey[] = ['CTRL', 'SHIFT', 'ALT', 'WIN'];
@@ -51,17 +52,6 @@ function ensureMacro(slot: MkSlot): MacroDefinition {
     createdAt: now,
     updatedAt: now,
   };
-}
-
-function summarize(slot: MkSlot): string {
-  const steps = slot.macro?.steps ?? [];
-  if (steps.length === 0) return '비어 있음';
-  const first = steps[0];
-  const head =
-    first.type === MacroStepType.KEY_COMBO
-      ? [...(first.modifiers ?? []).map((m) => MODIFIER_LABELS[m]), CANONICAL_KEYS.find((k) => k.code === first.key)?.label ?? first.key].join('+')
-      : STEP_LABELS[first.type] ?? first.type;
-  return steps.length > 1 ? `${head} 외 ${steps.length - 1}단계` : head;
 }
 
 export default function App() {
@@ -130,7 +120,7 @@ export default function App() {
       parts.push(key);
       const accel = parts.join('+');
       if (/^[A-Z0-9]$/.test(accel)) {
-        setMessage(`키보드가 일반 키 "${accel}" 를 보내고 있습니다. 제조사 소프트웨어에서 F13~F24 로 바꿔 주세요.`);
+        setMessage(`키보드가 일반 키 "${accel}" 를 보내고 있습니다. 제조사 소프트웨어에서 조합키를 포함한 키로 바꿔 주세요("키보드에 쓰기").`);
       } else {
         updateSlot(selectedId, { accelerator: accel });
         setMessage(`${accel} 감지됨`);
@@ -230,6 +220,9 @@ export default function App() {
         <button onClick={program} className="px-3 py-1.5 rounded-lg border border-amber-500 text-sm hover:bg-amber-50">
           키보드에 쓰기
         </button>
+        <button onClick={() => api.toggleWidget()} className="px-3 py-1.5 rounded-lg border text-sm hover:bg-slate-50">
+          위젯 켜기/끄기
+        </button>
         <button onClick={save} className={`px-4 py-1.5 rounded-lg text-white text-sm ${dirty ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-400'}`}>
           저장 및 적용{dirty ? ' *' : ''}
         </button>
@@ -279,7 +272,7 @@ export default function App() {
                   <input
                     value={selected.accelerator}
                     onChange={(e) => updateSlot(selected.id, { accelerator: e.target.value })}
-                    placeholder="예: F13, Ctrl+Shift+F14"
+                    placeholder="예: Ctrl+Alt+Shift+F1"
                     className="border rounded-lg px-2 py-1 font-mono text-sm w-52"
                   />
                   <button onClick={() => { setLearning(!learning); setMessage(learning ? '감지를 취소했습니다.' : '키보드의 해당 키(또는 노브)를 눌러주세요…'); }} className={`px-3 py-1 rounded-lg border text-sm ${learning ? 'bg-amber-100 border-amber-400' : 'hover:bg-slate-50'}`}>
@@ -291,7 +284,7 @@ export default function App() {
                   </select>
                   <button onClick={() => updateSlot(selected.id, { accelerator: '' })} className="px-2 py-1 text-sm text-slate-500 hover:text-red-600">지우기</button>
                 </div>
-                <p className="text-xs text-slate-500">제조사 소프트웨어에서 이 키/노브를 같은 키(F13~F24 등)로 설정해 두세요. 다른 프로그램이 같은 키를 쓰면 등록에 실패할 수 있습니다.</p>
+                <p className="text-xs text-slate-500">제조사 소프트웨어에서 이 키/노브를 같은 키("키보드에 쓰기"를 쓰면 자동)로 설정해 두세요. 다른 프로그램이 같은 키를 쓰면 등록에 실패할 수 있습니다.</p>
               </div>
 
               <div className="space-y-2">

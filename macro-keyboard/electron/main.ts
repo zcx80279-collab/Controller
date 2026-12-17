@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell } from 'electron';
+import * as fs from 'fs';
 import * as path from 'path';
 import { MacroExecutionResult, MacroStepType } from '../src/shared/types';
 import { MkConfig, MkFiredEvent, MkSaveResult } from '../src/shared/mk';
@@ -10,6 +11,7 @@ import { keySender } from './services/KeySender';
 import { programKeyboard } from './services/KeyboardProgrammer';
 
 let mainWindow: BrowserWindow | null = null;
+let widgetWindow: BrowserWindow | null = null;
 let store: MkConfigStore;
 let config: MkConfig;
 const executor = new WindowsMacroExecutor();
@@ -65,6 +67,74 @@ async function handleTrigger(slotId: string, accelerator: string): Promise<void>
   }
   const evt: MkFiredEvent = { slotId, accelerator, at: new Date().toISOString(), result, note };
   mainWindow?.webContents.send('mk:fired', evt);
+  widgetWindow?.webContents.send('mk:fired', evt);
+}
+
+interface WidgetState {
+  open: boolean;
+  x?: number;
+  y?: number;
+}
+
+const widgetStatePath = () => path.join(app.getPath('userData'), 'widget.json');
+
+function readWidgetState(): WidgetState {
+  try {
+    return JSON.parse(fs.readFileSync(widgetStatePath(), 'utf-8'));
+  } catch {
+    return { open: false };
+  }
+}
+
+function writeWidgetState(state: WidgetState): void {
+  try {
+    fs.writeFileSync(widgetStatePath(), JSON.stringify(state));
+  } catch {
+    // 위치 저장 실패는 무시
+  }
+}
+
+/** 항상 위에 떠 있는 작은 창. 켜짐 여부와 위치를 기억한다 */
+function createWidget(): void {
+  const { x, y } = readWidgetState();
+  // 저장된 위치의 모니터가 없어졌으면 기본 위치를 쓴다
+  const visible =
+    x !== undefined &&
+    y !== undefined &&
+    screen.getAllDisplays().some(({ workArea: a }) => x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height);
+  widgetWindow = new BrowserWindow({
+    width: 380,
+    height: 270,
+    ...(visible ? { x, y } : {}),
+    frame: false,
+    resizable: true,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    backgroundColor: '#0f172a',
+    title: '매크로 키보드 위젯',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  if (isDev) void widgetWindow.loadURL('http://localhost:3000/#widget');
+  else void widgetWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'), { hash: 'widget' });
+  widgetWindow.on('moved', () => {
+    const [wx, wy] = widgetWindow!.getPosition();
+    writeWidgetState({ open: true, x: wx, y: wy });
+  });
+  widgetWindow.on('closed', () => {
+    widgetWindow = null;
+  });
+}
+
+function toggleWidget(): void {
+  const state = readWidgetState();
+  if (widgetWindow) {
+    writeWidgetState({ ...state, open: false });
+    widgetWindow.close();
+  } else {
+    writeWidgetState({ ...state, open: true });
+    createWidget();
+  }
 }
 
 function createWindow(): void {
@@ -96,7 +166,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (!mainWindow) createWindow();
+    else {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
@@ -109,6 +180,14 @@ if (!app.requestSingleInstanceLock()) {
     keySender.warmUp();
 
     ipcMain.handle('mk:load', () => config);
+    ipcMain.handle('mk:toggleWidget', () => toggleWidget());
+    ipcMain.handle('mk:openMain', () => {
+      if (!mainWindow) createWindow();
+      else {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
 
     // 키 감지 중에는 전역 단축키를 풀어야 눌린 키가 화면까지 전달된다
     ipcMain.handle('mk:capture', (_evt, on: boolean) => {
@@ -122,6 +201,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!saved.ok) return { ok: false, error: saved.error, registration: [] };
       config = store.load();
       const registration = hotkeys.apply(config);
+      widgetWindow?.webContents.send('mk:config', config);
       return { ok: true, registration };
     });
 
@@ -166,6 +246,7 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     createWindow();
+    if (readWidgetState().open) createWidget();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

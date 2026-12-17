@@ -59,7 +59,7 @@ export function createDefaultSlots(): MkSlot[] {
       id: `key${i + 1}`,
       label: `키 ${i + 1}`,
       group: 'key',
-      accelerator: `F${13 + i}`,
+      accelerator: `Ctrl+Alt+Shift+F${1 + i}`,
       macro: null,
     });
   }
@@ -77,13 +77,13 @@ export function createDefaultSlots(): MkSlot[] {
   return slots;
 }
 
-/** "키보드에 쓰기"가 써 넣는 값과 같은 받을 키: 키 F13~F24, 노브 Ctrl+Alt+F13~F18 */
+/** "키보드에 쓰기"가 써 넣는 값과 같은 받을 키: 키 Ctrl+Alt+Shift+F1~F12, 노브 Ctrl+Alt+Shift+1~6 */
 export function withProgrammedKeys(slots: MkSlot[], includeKnobs: boolean): MkSlot[] {
   const defaults = createDefaultSlots();
-  let knob = 13;
+  let knob = 1;
   return slots.map((s, i) => {
     if (s.group === 'key') return { ...s, accelerator: defaults[i].accelerator };
-    return includeKnobs ? { ...s, accelerator: `Ctrl+Alt+F${knob++}` } : s;
+    return includeKnobs ? { ...s, accelerator: `Ctrl+Alt+Shift+${knob++}` } : s;
   });
 }
 
@@ -138,6 +138,9 @@ export interface MkApi {
   save(config: MkConfig): Promise<MkSaveResult>;
   programKeyboard(includeKnobs: boolean): Promise<{ ok: boolean; error?: string }>;
   setCapture(on: boolean): Promise<void>;
+  toggleWidget(): Promise<void>;
+  openMain(): Promise<void>;
+  onConfig(cb: (config: MkConfig) => void): () => void;
   runSlot(slotId: string): Promise<MacroExecutionResult | null>;
   pickExecutable(): Promise<string | null>;
   onFired(cb: (evt: MkFiredEvent) => void): () => void;
