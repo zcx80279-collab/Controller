@@ -17,7 +17,14 @@ import {
   encodeProtocolFrame,
   ProtocolStreamParser,
 } from '../shared/protocol';
-import { bakePageToRgb565 } from '../shared/imageEncoding';
+import {
+  bakePageToRgb565,
+  computeCrc32,
+  formatCrc32Hex,
+  splitRgb565IntoBase64Chunks,
+} from '../shared/imageEncoding';
+import { TIMER_IMAGE_SLOT, timerStore } from '../shared/timer';
+import { dataUrlToRgb565 } from './timerImage';
 import { DiagnosticsManager } from './DiagnosticsManager';
 
 // Espressif ESP32-S3 Native USB VID (0x303A)
@@ -594,6 +601,37 @@ export class DeviceManager {
     }
   }
 
+  private async syncTimerImage(
+    deviceImageIds: string[],
+    onProgress?: (evt: ImageUploadProgressEvent) => void
+  ): Promise<{ ok: boolean; error?: string }> {
+    const { image } = timerStore.getSnapshot();
+    // Firmware without the timer reports only the three page slots.
+    if (deviceImageIds.length < TIMER_IMAGE_SLOT) {
+      if (image) {
+        this.diagnostics.log(LogLevel.WARN, 'DeviceManager', '타이머 그림은 펌웨어 업데이트 후 전송됩니다.');
+      }
+      return { ok: true };
+    }
+    const existing = deviceImageIds[TIMER_IMAGE_SLOT - 1];
+    if (!image) return existing ? this.clearPageImage(TIMER_IMAGE_SLOT) : { ok: true };
+
+    const rgb565 = await dataUrlToRgb565(image);
+    const crc32 = computeCrc32(rgb565);
+    const imageId = `timer-${formatCrc32Hex(crc32)}`;
+    if (existing === imageId) return { ok: true };
+    return this.uploadPageImage(
+      {
+        pageIndex: TIMER_IMAGE_SLOT,
+        imageId,
+        totalBytes: rgb565.length,
+        crc32,
+        chunks: splitRgb565IntoBase64Chunks(rgb565),
+      },
+      onProgress
+    );
+  }
+
   /**
    * Bakes each page's background + transparent PNG icons into RGB565, uploads only changed
    * pages atomically (preserving existing device images/config on failure), then sends SET_CONFIG.
@@ -660,6 +698,9 @@ export class DeviceManager {
         }
       }
     }
+
+    const timerRes = await this.syncTimerImage(deviceImageIds, onProgress);
+    if (!timerRes.ok) return timerRes;
 
     const payload = compileDeviceCompactConfig(config, bakedPageImageIds);
     return this.applyConfigToDevice(payload);

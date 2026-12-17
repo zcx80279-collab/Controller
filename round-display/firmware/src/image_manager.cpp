@@ -174,7 +174,7 @@ bool ImageManager::beginUpload(
   abortUpload();
 
   if (pageIndex < 1 || pageIndex > RMC_IMAGE_MAX_PAGES) {
-    errorOut = "Invalid pageIndex (expected 1..3)";
+    errorOut = "Invalid pageIndex (expected 1..4)";
     return false;
   }
   if (totalBytes != RMC_IMAGE_BYTES) {
@@ -295,7 +295,7 @@ bool ImageManager::finishUpload(
 
 bool ImageManager::clearPageImage(int pageIndex, String& errorOut) {
   if (pageIndex < 1 || pageIndex > RMC_IMAGE_MAX_PAGES) {
-    errorOut = "Invalid pageIndex (expected 1..3)";
+    errorOut = "Invalid pageIndex (expected 1..4)";
     return false;
   }
   int idx = pageIndex - 1;

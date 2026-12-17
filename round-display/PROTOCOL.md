@@ -100,3 +100,12 @@ PC 애플리케이션(`src/shared/protocol.ts`, `electron/services/SerialDeviceS
 - 사용자가 ESP32-S3 원형 화면 버튼을 터치하면 기기는 기존과 동일하게 `MACRO_EVENT` (`data.macroId`, `data.slot`, `data.testMode`)만 USB CDC로 송신합니다.
 - Windows PC 프로그램(Electron 메인 프로세스)은 수신된 `slot`과 `macroId`를 **PC에 저장된 활성 프로필 및 매크로 설정**에서 대조 확인한 뒤 `child_process.spawn(exePath, args, { shell: false })`로 안전하게 실행합니다.
 
+
+---
+
+## 타이머 모드
+
+- 이미지 슬롯: `IMAGE_UPLOAD_*` / `IMAGE_CLEAR` 의 `pageIndex` 4번은 타이머 그림입니다 (1~3은 매크로 페이지 배경).
+- `inputMode` 값에 `TIMER` 가 추가되었습니다.
+- 조작: 매크로 화면에서 위아래로 밀면 타이머, 타이머에서 위아래 드래그로 분 조절, 탭 시작/일시정지, 길게 눌러 초기화, 좌우로 밀면 매크로 화면.
+- PC 앱과 기기의 타이머는 서로 동기화되지 않고 각자 동작합니다. 그림만 기기에 저장할 때 전송됩니다.

@@ -8,6 +8,8 @@
 // QSPI bus & ST77916 panel driver (Pins from board_config.h — verify on physical JC3636W518C)
 static Arduino_DataBus* s_bus = nullptr;
 static Arduino_GFX* s_gfx = nullptr;
+// Off-screen frame for the timer (PSRAM), so per-second redraws do not flicker.
+static Arduino_Canvas* s_canvas = nullptr;
 #endif
 
 static int getOuterCount(const String& layout) {
@@ -282,4 +284,94 @@ void DisplayManager::setPressedSlot(
     int slotIndex) {
   if (_lastPressedSlot == slotIndex) return;
   render(config, imageMgr, slotIndex, false);
+}
+
+void DisplayManager::renderTimer(const PomodoroTimer& timer, const ImageManager* imageMgr, uint32_t nowMs) {
+#if RMC_ENABLE_ST77916_DRIVER
+  if (!_ready || !s_gfx) return;
+
+  const int cx = RMC_DISPLAY_WIDTH / 2;
+  const int cy = RMC_DISPLAY_HEIGHT / 2;
+
+  if (!s_canvas) {
+    s_canvas = new Arduino_Canvas(RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT, s_gfx);
+    if (!s_canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+      delete s_canvas;
+      s_canvas = nullptr;
+    }
+  }
+  Arduino_GFX* g = s_canvas ? static_cast<Arduino_GFX*>(s_canvas) : s_gfx;
+
+  const TimerState state = timer.state();
+  const uint32_t remaining = timer.remainingMs(nowMs);
+  const float elapsed = 1.0f - static_cast<float>(remaining) / static_cast<float>(timer.durationMs());
+  const uint16_t* image = imageMgr ? imageMgr->getPageBuffer(RMC_IMAGE_TIMER_SLOT) : nullptr;
+
+  g->fillScreen(0x0000);
+
+  if (image) {
+    // No ring: the picture is uncovered clockwise from 12 o'clock like a sweeping hand
+    if (s_canvas) {
+      uint16_t* frame = s_canvas->getFramebuffer();
+      const float sweep = elapsed * 2.0f * static_cast<float>(M_PI);
+      for (int y = 0; y < RMC_DISPLAY_HEIGHT; ++y) {
+        for (int x = 0; x < RMC_DISPLAY_WIDTH; ++x) {
+          const int i = y * RMC_DISPLAY_WIDTH + x;
+          if (state == TimerState::IDLE) {
+            frame[i] = (image[i] >> 2) & 0x39E7;  // faint preview (25%)
+          } else if (state == TimerState::DONE) {
+            frame[i] = image[i];
+          } else {
+            float angle = atan2f(static_cast<float>(x - cx), static_cast<float>(cy - y));
+            if (angle < 0) angle += 2.0f * static_cast<float>(M_PI);
+            if (angle < sweep) frame[i] = image[i];
+          }
+        }
+      }
+    } else if (state == TimerState::DONE) {
+      g->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(image), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+    }
+  } else {
+    const uint16_t accent = state == TimerState::PAUSED ? 0xFDE4 : state == TimerState::DONE ? 0x4EF0 : 0xFB90;
+    // Ring: remaining time, with the gap opening at 12 o'clock and growing clockwise
+    g->fillArc(cx, cy, 170, 152, 0, 360, 0x2104);
+    if (state == TimerState::DONE) {
+      g->fillArc(cx, cy, 170, 152, 0, 360, accent);
+    } else if (elapsed < 0.999f) {
+      g->fillArc(cx, cy, 170, 152, 270.0f + 360.0f * elapsed, 270.0f, accent);
+    }
+  }
+
+  // Centered text with a 2px drop shadow (built-in font cell is 6x8)
+  auto text = [&](const char* str, int y, uint8_t size, uint16_t color) {
+    const int x = cx - static_cast<int>(strlen(str)) * 3 * size;
+    g->setTextSize(size);
+    g->setTextColor(0x0000);
+    g->setCursor(x + 2, y + 2);
+    g->print(str);
+    g->setTextColor(color);
+    g->setCursor(x, y);
+    g->print(str);
+  };
+
+  if (!(state == TimerState::DONE && image)) {
+    const uint32_t totalSec = (remaining + 999) / 1000;
+    char clock[8];
+    snprintf(clock, sizeof(clock), "%02u:%02u",
+             static_cast<unsigned>(totalSec / 60), static_cast<unsigned>(totalSec % 60));
+    text(clock, cy - 32, 8, 0xFFFF);
+  }
+
+  const char* hint = state == TimerState::IDLE      ? "DRAG UP/DOWN  TAP:START"
+                     : state == TimerState::RUNNING ? "TAP:PAUSE  HOLD:RESET"
+                     : state == TimerState::PAUSED  ? "PAUSED  TAP:RESUME"
+                                                    : "DONE!  TAP";
+  text(hint, cy + 92, state == TimerState::DONE ? 2 : 1, 0xC618);
+
+  if (s_canvas) s_canvas->flush();
+#else
+  (void)timer;
+  (void)imageMgr;
+  (void)nowMs;
+#endif
 }
