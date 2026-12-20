@@ -294,11 +294,12 @@ void loop() {
     case TouchGestureType::MACRO_BUTTON_PRESS:
       for (const auto& btn : cfg.buttons) {
         if (btn.slotIndex == evt.pressedSlot) {
+          // Send the key first; the highlight redraw must never delay it
+          g_macro.triggerButton(btn);
           if (btn.touchFeedback) {
             g_display.setPressedSlot(cfg, &g_images, evt.pressedSlot);
-            g_highlightResetAtMs = millis() + 180;
+            g_highlightResetAtMs = millis() + 150;
           }
-          g_macro.triggerButton(btn);
           break;
         }
       }

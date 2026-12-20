@@ -10,6 +10,23 @@ static Arduino_DataBus* s_bus = nullptr;
 static Arduino_GFX* s_gfx = nullptr;
 // Off-screen frame for the timer (PSRAM), so per-second redraws do not flicker.
 static Arduino_Canvas* s_canvas = nullptr;
+
+// Off-screen frame (PSRAM). Each screen is composed here and sent to the panel in one transfer;
+// drawing straight to the panel costs a slow QSPI transaction per primitive/pixel.
+static Arduino_GFX* beginFrame() {
+  if (!s_canvas) {
+    s_canvas = new Arduino_Canvas(RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT, s_gfx);
+    if (!s_canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+      delete s_canvas;
+      s_canvas = nullptr;
+    }
+  }
+  return s_canvas ? static_cast<Arduino_GFX*>(s_canvas) : s_gfx;
+}
+
+static void endFrame() {
+  if (s_canvas) s_canvas->flush();
+}
 #endif
 
 static int getOuterCount(const String& layout) {
@@ -78,6 +95,7 @@ void DisplayManager::render(
   _lastPressedSlot = activePressedSlot;
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
+  Arduino_GFX* g = beginFrame();
 
   const int cx = RMC_DISPLAY_WIDTH / 2;  // 180
   const int cy = RMC_DISPLAY_HEIGHT / 2; // 180
@@ -87,9 +105,9 @@ void DisplayManager::render(
           : nullptr;
 
   if (bgBuf) {
-    s_gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(bgBuf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+    g->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(bgBuf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
   } else {
-    s_gfx->fillScreen(config.backgroundColor565);
+    g->fillScreen(config.backgroundColor565);
   }
 
   if (config.layout == "CUSTOM_ZONES") {
@@ -101,8 +119,8 @@ void DisplayManager::render(
       const uint16_t glowColor = config.testMode ? 0xFD20 : (btn.color565 ? btn.color565 : 0x07FF);
 
       if (btn.zoneStyle == ZONE_STYLE_SOLID) {
-        s_gfx->fillRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
-        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, 0xFFFF);
+        g->fillRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+        g->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, 0xFFFF);
       } else if (btn.zoneStyle == ZONE_STYLE_TINTED) {
         if (bgBuf) {
           // Software alpha-blend 40% tint directly from PSRAM background buffer
@@ -111,31 +129,31 @@ void DisplayManager::render(
           for (int yy = max<int>(0, btn.y); yy < yEnd; ++yy) {
             for (int xx = max<int>(0, btn.x); xx < xEnd; ++xx) {
               uint16_t px = bgBuf[yy * RMC_DISPLAY_WIDTH + xx];
-              s_gfx->drawPixel(xx, yy, blendRgb565(px, btn.color565, 100));
+              g->drawPixel(xx, yy, blendRgb565(px, btn.color565, 100));
             }
           }
         }
-        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+        g->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
       } else if (btn.zoneStyle == ZONE_STYLE_OUTLINE) {
-        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
+        g->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, btn.color565);
       }
       // ZONE_STYLE_INVISIBLE draws nothing when idle
 
       if (btn.showLabel && btn.label.length() > 0) {
-        s_gfx->setTextColor(0xFFFF);
-        s_gfx->setTextSize(1);
+        g->setTextColor(0xFFFF);
+        g->setTextSize(1);
         int16_t tx = btn.x + (btn.w / 2) - static_cast<int16_t>(btn.label.length() * 3);
         int16_t ty = btn.y + (btn.h / 2) - 4;
-        s_gfx->setCursor(max<int16_t>(0, tx), max<int16_t>(0, ty));
-        s_gfx->print(btn.label.substring(0, 8));
+        g->setCursor(max<int16_t>(0, tx), max<int16_t>(0, ty));
+        g->print(btn.label.substring(0, 8));
       }
 
       if (isPressed && btn.touchFeedback) {
         // Crisp 3px border glow feedback on touch
-        s_gfx->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, glowColor);
+        g->drawRoundRect(btn.x, btn.y, btn.w, btn.h, 8, glowColor);
         if (btn.w > 4 && btn.h > 4) {
-          s_gfx->drawRoundRect(btn.x + 1, btn.y + 1, btn.w - 2, btn.h - 2, 7, 0xFFFF);
-          s_gfx->drawRoundRect(btn.x + 2, btn.y + 2, btn.w - 4, btn.h - 4, 6, glowColor);
+          g->drawRoundRect(btn.x + 1, btn.y + 1, btn.w - 2, btn.h - 2, 7, 0xFFFF);
+          g->drawRoundRect(btn.x + 2, btn.y + 2, btn.w - 4, btn.h - 4, 6, glowColor);
         }
       }
     }
@@ -149,12 +167,12 @@ void DisplayManager::render(
     const float baseStartDeg = -90.0f - (sweepDeg / 2.0f);
 
     if (!bgBuf) {
-      s_gfx->drawCircle(cx, cy, 174, config.testMode ? 0xFD20 : 0x31A6);
-      s_gfx->drawCircle(cx, cy, 46, 0x2965);
-      s_gfx->setTextColor(0x6B4D);
-      s_gfx->setTextSize(1);
-      s_gfx->setCursor(cx - 21, cy - 3);
-      s_gfx->print("3x:MOUSE");
+      g->drawCircle(cx, cy, 174, config.testMode ? 0xFD20 : 0x31A6);
+      g->drawCircle(cx, cy, 46, 0x2965);
+      g->setTextColor(0x6B4D);
+      g->setTextSize(1);
+      g->setCursor(cx - 21, cy - 3);
+      g->print("3x:MOUSE");
     }
 
     const float padCenterR = (innerR + outerR) / 2.0f;
@@ -171,14 +189,14 @@ void DisplayManager::render(
 
       if (btn.slotIndex == 0) {
         if (!bgBuf) {
-          s_gfx->fillCircle(cx, cy, centerR, fill);
+          g->fillCircle(cx, cy, centerR, fill);
         }
-        s_gfx->drawCircle(cx, cy, centerR, (isPressed && btn.touchFeedback) ? 0x07FF : 0x6B4D);
-        s_gfx->setTextColor(0xFFFF);
-        s_gfx->setTextSize(2);
+        g->drawCircle(cx, cy, centerR, (isPressed && btn.touchFeedback) ? 0x07FF : 0x6B4D);
+        g->setTextColor(0xFFFF);
+        g->setTextSize(2);
         int16_t tx = cx - static_cast<int16_t>(btn.label.length() * 6);
-        s_gfx->setCursor(tx, cy - 7);
-        s_gfx->print(btn.label.substring(0, 8));
+        g->setCursor(tx, cy - 7);
+        g->print(btn.label.substring(0, 8));
       } else if (btn.slotIndex >= 1 && btn.slotIndex <= outerCount) {
         float midDeg = baseStartDeg + (btn.slotIndex - 1 + 0.5f) * sweepDeg;
         float rad = midDeg * static_cast<float>(M_PI) / 180.0f;
@@ -186,16 +204,16 @@ void DisplayManager::render(
         int by = cy + static_cast<int>(padCenterR * sinf(rad));
 
         if (!bgBuf) {
-          s_gfx->fillCircle(bx, by, padRadius, fill);
-          s_gfx->drawCircle(bx, by, padRadius, 0x6B4D);
-          s_gfx->setTextColor(0xFFFF);
-          s_gfx->setTextSize(1);
+          g->fillCircle(bx, by, padRadius, fill);
+          g->drawCircle(bx, by, padRadius, 0x6B4D);
+          g->setTextColor(0xFFFF);
+          g->setTextSize(1);
           int16_t tx = bx - static_cast<int16_t>(btn.label.length() * 3);
-          s_gfx->setCursor(tx, by - 4);
-          s_gfx->print(btn.label.substring(0, 8));
+          g->setCursor(tx, by - 4);
+          g->print(btn.label.substring(0, 8));
         } else if (isPressed && btn.touchFeedback) {
-          s_gfx->drawCircle(bx, by, padRadius, 0x07FF);
-          s_gfx->drawCircle(bx, by, padRadius - 1, 0xFFFF);
+          g->drawCircle(bx, by, padRadius, 0x07FF);
+          g->drawCircle(bx, by, padRadius - 1, 0xFFFF);
         }
       }
     }
@@ -209,9 +227,10 @@ void DisplayManager::render(
     const int dotY = 340;
     for (int i = 0; i < count; ++i) {
       bool active = (i + 1 == config.activePageIndex);
-      s_gfx->fillCircle(startX + i * spacing, dotY, active ? 4 : 3, active ? 0x07FF : 0x6B4D);
+      g->fillCircle(startX + i * spacing, dotY, active ? 4 : 3, active ? 0x07FF : 0x6B4D);
     }
   }
+  endFrame();
 #else
   (void)config;
   (void)imageMgr;
@@ -226,50 +245,52 @@ void DisplayManager::renderMouseMode(
     const char* actionLabel) {
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
+  Arduino_GFX* g = beginFrame();
 
   const int cx = RMC_DISPLAY_WIDTH / 2;
   const int cy = RMC_DISPLAY_HEIGHT / 2;
 
-  s_gfx->fillScreen(config.backgroundColor565 ? config.backgroundColor565 : 0x0842);
+  g->fillScreen(config.backgroundColor565 ? config.backgroundColor565 : 0x0842);
 
   const uint16_t neonPrimary = config.testMode ? 0xFD20 : 0x07FF;
   const uint16_t neonSecondary = 0xA15F;
   const uint16_t gridDim = 0x2126;
 
-  s_gfx->drawCircle(cx, cy, 174, neonPrimary);
-  s_gfx->drawCircle(cx, cy, 172, neonSecondary);
-  s_gfx->drawCircle(cx, cy, 124, gridDim);
+  g->drawCircle(cx, cy, 174, neonPrimary);
+  g->drawCircle(cx, cy, 172, neonSecondary);
+  g->drawCircle(cx, cy, 124, gridDim);
 
-  s_gfx->drawFastHLine(24, cy, 312, gridDim);
-  s_gfx->drawFastVLine(cx, 24, 312, gridDim);
-  s_gfx->drawCircle(cx, cy, 60, neonSecondary);
+  g->drawFastHLine(24, cy, 312, gridDim);
+  g->drawFastVLine(cx, 24, 312, gridDim);
+  g->drawCircle(cx, cy, 60, neonSecondary);
 
-  s_gfx->setTextColor(neonPrimary);
-  s_gfx->setTextSize(2);
-  s_gfx->setCursor(cx - 60, 42);
-  s_gfx->print("MOUSE MODE");
+  g->setTextColor(neonPrimary);
+  g->setTextSize(2);
+  g->setCursor(cx - 60, 42);
+  g->print("MOUSE MODE");
 
-  s_gfx->setTextColor(0xBDD7);
-  s_gfx->setTextSize(1);
-  s_gfx->setCursor(cx - 72, 68);
-  s_gfx->print("1x:L-CLK 2x:R-CLK DRAG:MV");
+  g->setTextColor(0xBDD7);
+  g->setTextSize(1);
+  g->setCursor(cx - 72, 68);
+  g->print("1x:L-CLK 2x:R-CLK DRAG:MV");
 
-  s_gfx->setTextColor(neonSecondary);
-  s_gfx->setCursor(cx - 30, cy - 8);
-  s_gfx->print("3x TAP");
-  s_gfx->setCursor(cx - 33, cy + 4);
-  s_gfx->print("MACRO MODE");
+  g->setTextColor(neonSecondary);
+  g->setCursor(cx - 30, cy - 8);
+  g->print("3x TAP");
+  g->setCursor(cx - 33, cy + 4);
+  g->print("MACRO MODE");
 
   if (actionLabel) {
-    s_gfx->setTextColor(0xFFFF);
-    s_gfx->setTextSize(1);
+    g->setTextColor(0xFFFF);
+    g->setTextSize(1);
     int16_t tx = cx - static_cast<int16_t>(strlen(actionLabel) * 3);
-    s_gfx->setCursor(tx, 304);
-    s_gfx->print(actionLabel);
+    g->setCursor(tx, 304);
+    g->print(actionLabel);
   }
 
-  s_gfx->drawCircle(cursorX, cursorY, 10, neonSecondary);
-  s_gfx->fillCircle(cursorX, cursorY, 4, neonPrimary);
+  g->drawCircle(cursorX, cursorY, 10, neonSecondary);
+  g->fillCircle(cursorX, cursorY, 4, neonPrimary);
+  endFrame();
 #else
   (void)config;
   (void)cursorX;
@@ -293,14 +314,7 @@ void DisplayManager::renderTimer(const PomodoroTimer& timer, const ImageManager*
   const int cx = RMC_DISPLAY_WIDTH / 2;
   const int cy = RMC_DISPLAY_HEIGHT / 2;
 
-  if (!s_canvas) {
-    s_canvas = new Arduino_Canvas(RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT, s_gfx);
-    if (!s_canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
-      delete s_canvas;
-      s_canvas = nullptr;
-    }
-  }
-  Arduino_GFX* g = s_canvas ? static_cast<Arduino_GFX*>(s_canvas) : s_gfx;
+  Arduino_GFX* g = beginFrame();
 
   const TimerState state = timer.state();
   const uint32_t remaining = timer.remainingMs(nowMs);
@@ -368,7 +382,7 @@ void DisplayManager::renderTimer(const PomodoroTimer& timer, const ImageManager*
                                                     : "DONE!  TAP";
   text(hint, cy + 92, state == TimerState::DONE ? 2 : 1, 0xC618);
 
-  if (s_canvas) s_canvas->flush();
+  endFrame();
 #else
   (void)timer;
   (void)imageMgr;

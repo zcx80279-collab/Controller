@@ -3,7 +3,7 @@
 #include <Wire.h>
 #include <math.h>
 
-static const unsigned long TOUCH_DEBOUNCE_MS      = 180;
+static const unsigned long TOUCH_DEBOUNCE_MS      = 70; 
 static const unsigned long TAP_MAX_DURATION_MS    = 240;
 static const unsigned long MULTI_TAP_WINDOW_MS    = 260;
 static const float         DRAG_THRESHOLD_PX      = 14.0f;
