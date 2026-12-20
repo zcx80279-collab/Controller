@@ -31,7 +31,8 @@ interface WebSerialPortLike {
   writable: WritableStream<Uint8Array> | null;
 }
 
-interface NavigatorWithSerial extends Navigator {
+// Standalone (not `extends Navigator`): newer TypeScript lib.dom declares its own `serial`, which conflicts.
+interface NavigatorWithSerial {
   serial?: {
     getPorts: () => Promise<WebSerialPortLike[]>;
     requestPort: (options?: { filters?: Array<{ usbVendorId?: number }> }) => Promise<WebSerialPortLike>;
@@ -88,7 +89,7 @@ export class DeviceManager {
 
   public getRuntimeTransport(): DeviceSnapshot['runtimeTransport'] {
     if (window.roundMacroAPI) return 'ELECTRON_IPC';
-    if (typeof navigator !== 'undefined' && (navigator as NavigatorWithSerial).serial) {
+    if (typeof navigator !== 'undefined' && (navigator as unknown as NavigatorWithSerial).serial) {
       return 'WEB_SERIAL';
     }
     return 'UNAVAILABLE';
@@ -185,7 +186,7 @@ export class DeviceManager {
       return;
     }
 
-    const serial = (navigator as NavigatorWithSerial).serial;
+    const serial = (navigator as unknown as NavigatorWithSerial).serial;
     if (serial) {
       serial.addEventListener('disconnect', () => {
         if (this.connectionState === ConnectionState.CONNECTED) {
@@ -236,7 +237,7 @@ export class DeviceManager {
 
     if (transport === 'WEB_SERIAL') {
       try {
-        const serial = (navigator as NavigatorWithSerial).serial!;
+        const serial = (navigator as unknown as NavigatorWithSerial).serial!;
         const granted = await serial.getPorts();
         this.ports = granted.map((p, idx) => {
           const info = p.getInfo();
@@ -346,7 +347,7 @@ export class DeviceManager {
     // 2. Real Chromium Web Serial API
     if (transport === 'WEB_SERIAL') {
       try {
-        const serial = (navigator as NavigatorWithSerial).serial!;
+        const serial = (navigator as unknown as NavigatorWithSerial).serial!;
         const selectedPort = await serial.requestPort({
           filters: [{ usbVendorId: SUPPORTED_ESPRESSIF_VID }],
         });
