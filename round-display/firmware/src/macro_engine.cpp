@@ -67,6 +67,17 @@ bool MacroEngine::clickMouseRight() {
 #endif
 }
 
+bool MacroEngine::emitMacroEvent(const char* macroId, int slotIndex, bool testMode) {
+  bool sent = false;
+  if (_protocol && _protocol->hasStream()) {
+    sent = _protocol->sendMacroEvent(macroId, slotIndex, testMode) || sent;
+  }
+  if (_secondaryProtocol && _secondaryProtocol->hasStream()) {
+    sent = _secondaryProtocol->sendMacroEvent(macroId, slotIndex, testMode) || sent;
+  }
+  return sent;
+}
+
 bool MacroEngine::triggerButton(const FirmwareButton& button) {
   if (!button.enabled || button.macroId.length() == 0) {
     return false;
@@ -75,9 +86,7 @@ bool MacroEngine::triggerButton(const FirmwareButton& button) {
   // Test Mode: NEVER emit USB HID keystrokes; notify PC via MACRO_EVENT(testMode=true)
   // and step through simulated timing for local visual feedback only.
   if (_testMode) {
-    if (_protocol) {
-      _protocol->sendMacroEvent(button.macroId.c_str(), button.slotIndex, true);
-    }
+    emitMacroEvent(button.macroId.c_str(), button.slotIndex, true);
     if (!button.steps.empty() && !_running) {
       _activeSteps = button.steps;
       _stepIndex = 0;
@@ -87,20 +96,14 @@ bool MacroEngine::triggerButton(const FirmwareButton& button) {
     return true;
   }
 
-  // Case 1: Explicit PC_AGENT mode -> send MACRO_EVENT over USB CDC
+  // Case 1: Explicit PC_AGENT mode -> send MACRO_EVENT over USB CDC / Wi-Fi TCP
   if (button.executionMode == "PC_AGENT") {
-    if (_protocol) {
-      return _protocol->sendMacroEvent(button.macroId.c_str(), button.slotIndex, false);
-    }
-    return false;
+    return emitMacroEvent(button.macroId.c_str(), button.slotIndex, false);
   }
 
   // Case 2: HYBRID mode when USB HID is unavailable -> fall back to PC_AGENT
   if (button.executionMode == "HYBRID" && !_hidReady) {
-    if (_protocol) {
-      return _protocol->sendMacroEvent(button.macroId.c_str(), button.slotIndex, false);
-    }
-    return false;
+    return emitMacroEvent(button.macroId.c_str(), button.slotIndex, false);
   }
 
   // Case 3: DEVICE_HID (or HYBRID with HID ready) -> execute directly on ESP32-S3

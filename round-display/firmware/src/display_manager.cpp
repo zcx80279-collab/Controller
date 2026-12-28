@@ -276,6 +276,132 @@ void DisplayManager::renderMouseMode(
 #endif
 }
 
+void DisplayManager::renderPomodoroMode(
+    const FirmwareDeviceConfig& config,
+    uint32_t remainingSec,
+    uint32_t totalSec,
+    bool running,
+    bool isBreak) {
+#if RMC_ENABLE_ST77916_DRIVER
+  if (!_ready || !s_gfx) return;
+
+  const int cx = RMC_DISPLAY_WIDTH / 2;
+  const int cy = RMC_DISPLAY_HEIGHT / 2;
+
+  s_gfx->fillScreen(0x0842);
+
+  const uint16_t trackColor = 0x18E5;
+  const uint16_t activeColor = isBreak ? 0x07FF : 0x5F5A; // Cyan for break, Mint for focus
+  const float ratio = (totalSec > 0)
+      ? static_cast<float>(remainingSec) / static_cast<float>(totalSec)
+      : 0.0f;
+  const int sweepDeg = static_cast<int>(ratio * 360.0f);
+
+  // Draw circular track & progress ring
+  for (int deg = 0; deg < 360; deg += 2) {
+    float rad = static_cast<float>(deg - 90) * 0.01745329f;
+    uint16_t c = (deg <= sweepDeg) ? activeColor : trackColor;
+    for (int r = 162; r <= 170; ++r) {
+      int px = cx + static_cast<int>(cosf(rad) * r);
+      int py = cy + static_cast<int>(sinf(rad) * r);
+      s_gfx->drawPixel(px, py, c);
+    }
+  }
+
+  s_gfx->setTextColor(0x94B2);
+  s_gfx->setTextSize(2);
+  const char* title = isBreak ? "BREAK TIME" : "POMODORO";
+  s_gfx->setCursor(cx - static_cast<int16_t>(strlen(title) * 6), 62);
+  s_gfx->print(title);
+
+  char timeBuf[16];
+  uint32_t mins = remainingSec / 60;
+  uint32_t secs = remainingSec % 60;
+  snprintf(timeBuf, sizeof(timeBuf), "%02lu:%02lu",
+           static_cast<unsigned long>(mins),
+           static_cast<unsigned long>(secs));
+
+  s_gfx->setTextColor(activeColor);
+  s_gfx->setTextSize(6);
+  s_gfx->setCursor(cx - 90, 128);
+  s_gfx->print(timeBuf);
+
+  s_gfx->setTextColor(running ? 0xFFFF : 0xBDD7);
+  s_gfx->setTextSize(2);
+  const char* stateText = running ? "RUNNING (TAP)" : "PAUSED (TAP)";
+  s_gfx->setCursor(cx - static_cast<int16_t>(strlen(stateText) * 6), 196);
+  s_gfx->print(stateText);
+
+  // Reset / Switch button area (y: 248..286)
+  s_gfx->drawRoundRect(cx - 56, 248, 112, 34, 8, 0x4A69);
+  s_gfx->setTextColor(0xDEDB);
+  s_gfx->setTextSize(2);
+  s_gfx->setCursor(cx - 30, 257);
+  s_gfx->print("RESET");
+
+  s_gfx->setTextColor(0x6B4D);
+  s_gfx->setTextSize(1);
+  s_gfx->setCursor(cx - 60, 306);
+  s_gfx->print("L/R SWIPE: CALENDAR");
+  s_gfx->setCursor(cx - 57, 320);
+  s_gfx->print("EDGE SWIPE: MACROS");
+#else
+  (void)config;
+  (void)remainingSec;
+  (void)totalSec;
+  (void)running;
+  (void)isBreak;
+#endif
+}
+
+void DisplayManager::renderCalendarMode(
+    const FirmwareDeviceConfig& config,
+    const ImageManager* imageMgr) {
+#if RMC_ENABLE_ST77916_DRIVER
+  if (!_ready || !s_gfx) return;
+
+  if (imageMgr && imageMgr->hasPageImage(4)) {
+    const uint16_t* buf = imageMgr->getPageBuffer(4);
+    if (buf) {
+      s_gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(buf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+      return;
+    }
+  }
+
+  const int cx = RMC_DISPLAY_WIDTH / 2;
+  const int cy = RMC_DISPLAY_HEIGHT / 2;
+  s_gfx->fillScreen(0x0842);
+  s_gfx->drawCircle(cx, cy, 168, 0x5F5A);
+  s_gfx->drawCircle(cx, cy, 166, 0x5F5A);
+
+  s_gfx->setTextColor(0x94B2);
+  s_gfx->setTextSize(2);
+  s_gfx->setCursor(cx - 60, 88);
+  s_gfx->print("NEXT EVENT");
+
+  s_gfx->setTextColor(0x5F5A);
+  s_gfx->setTextSize(3);
+  s_gfx->setCursor(cx - 63, 146);
+  s_gfx->print("NO DATA");
+
+  s_gfx->setTextColor(0xBDD7);
+  s_gfx->setTextSize(1);
+  s_gfx->setCursor(cx - 66, 206);
+  s_gfx->print("Sync Google Calendar");
+  s_gfx->setCursor(cx - 48, 222);
+  s_gfx->print("from PC App");
+
+  s_gfx->setTextColor(0x6B4D);
+  s_gfx->setCursor(cx - 60, 306);
+  s_gfx->print("L/R SWIPE: POMODORO");
+  s_gfx->setCursor(cx - 57, 320);
+  s_gfx->print("EDGE SWIPE: MACROS");
+#else
+  (void)config;
+  (void)imageMgr;
+#endif
+}
+
 void DisplayManager::setPressedSlot(
     const FirmwareDeviceConfig& config,
     const ImageManager* imageMgr,

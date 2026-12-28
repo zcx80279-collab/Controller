@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   AppConfig,
+  CalendarSyncConfig,
   DeviceCompactConfig,
   MacroDefinition,
   MacroStepType,
@@ -23,8 +24,11 @@ import {
   normalizeWindowsPathForMatch,
 } from '../src/shared/programLaunch';
 import { SerialDeviceService } from './services/SerialDeviceService';
+import { WifiDeviceService } from './services/WifiDeviceService';
+import { DeviceTransportService } from './services/DeviceTransportService';
 import { WindowsMacroExecutor } from './services/WindowsMacroExecutor';
 import { FileConfigStore } from './services/FileConfigStore';
+import { CalendarSyncService } from './services/CalendarSyncService';
 import { FirmwareFlashService } from './services/FirmwareFlashService';
 import { FirmwareBuildService } from './services/FirmwareBuildService';
 
@@ -32,11 +36,14 @@ let mainWindow: BrowserWindow | null = null;
 let appTray: Tray | null = null;
 let isQuitting = false;
 let backgroundTrayEnabled = true;
-const deviceService = new SerialDeviceService();
+const serialService = new SerialDeviceService();
+const wifiService = new WifiDeviceService();
+const deviceService = new DeviceTransportService(serialService, wifiService);
 const macroExecutor = new WindowsMacroExecutor();
-const firmwareFlashService = new FirmwareFlashService(deviceService);
+const firmwareFlashService = new FirmwareFlashService(serialService);
 const firmwareBuildService = new FirmwareBuildService(firmwareFlashService);
 let configStore: FileConfigStore;
+let calendarSyncService: CalendarSyncService;
 
 /**
  * Paths explicitly chosen by the user through the native OS file picker (`dialog.showOpenDialog`)
@@ -188,7 +195,47 @@ function registerIpcHandlers(): void {
     if (typeof portPath !== 'string' || !portPath.trim()) {
       return { ok: false, error: '유효하지 않은 포트 경로입니다.' };
     }
-    return deviceService.connect(portPath);
+    return deviceService.connectSerial(portPath);
+  });
+
+  ipcMain.handle('rmc:device:connectWifi', async (_evt, host: string, port?: number) => {
+    if (firmwareFlashService.isFlashing()) {
+      return { ok: false, error: '펌웨어 설치 진행 중에는 Wi-Fi 연결을 시작할 수 없습니다.' };
+    }
+    if (typeof host !== 'string' || !host.trim()) {
+      return { ok: false, error: 'Wi-Fi IP 주소 또는 호스트명을 입력해 주세요.' };
+    }
+    return deviceService.connectWifi(host, typeof port === 'number' ? port : 36360);
+  });
+
+  ipcMain.handle('rmc:device:discoverWifi', async () => {
+    return deviceService.discoverWifiDevices();
+  });
+
+  ipcMain.handle('rmc:device:wifiScan', async () => {
+    return deviceService.wifiScan();
+  });
+
+  ipcMain.handle('rmc:device:wifiGetStatus', async () => {
+    return deviceService.wifiGetStatus();
+  });
+
+  ipcMain.handle(
+    'rmc:device:wifiSetConfig',
+    async (_evt, payload: { ssid: string; password: string; autoConnect: boolean }) => {
+      if (!payload || typeof payload.ssid !== 'string') {
+        return { ok: false, error: '유효하지 않은 Wi-Fi 설정 요청입니다.' };
+      }
+      return deviceService.wifiSetConfig({
+        ssid: payload.ssid,
+        password: typeof payload.password === 'string' ? payload.password : '',
+        autoConnect: payload.autoConnect !== false,
+      });
+    }
+  );
+
+  ipcMain.handle('rmc:device:wifiDisconnect', async (_evt, clearSaved?: boolean) => {
+    return deviceService.wifiDisconnect(Boolean(clearSaved));
   });
 
   ipcMain.handle('rmc:device:disconnect', async () => {
@@ -251,6 +298,22 @@ function registerIpcHandlers(): void {
     backgroundTrayEnabled = Boolean(enabled);
     updateTrayMenu();
     return { ok: true };
+  });
+
+  // --- Google Calendar (.ics) Sync IPC ---
+  ipcMain.handle('rmc:calendar:getConfig', async () => {
+    return calendarSyncService.loadConfig();
+  });
+
+  ipcMain.handle(
+    'rmc:calendar:saveConfig',
+    async (_evt, cfg: CalendarSyncConfig) => {
+      return calendarSyncService.saveConfig(cfg);
+    }
+  );
+
+  ipcMain.handle('rmc:calendar:fetchEvents', async (_evt, icsUrl: string) => {
+    return calendarSyncService.fetchEvents(icsUrl);
   });
 
   // --- ConfigManager IPC ---
@@ -660,6 +723,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     configStore = new FileConfigStore(app.getPath('userData'));
+    calendarSyncService = new CalendarSyncService(app.getPath('userData'));
     try {
       const loaded = configStore.load();
       backgroundTrayEnabled = loaded.config?.preferences?.backgroundTrayEnabled ?? true;

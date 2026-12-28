@@ -7,6 +7,7 @@
 class MacroEngine {
 public:
   bool begin(ProtocolHandler* protocol);
+  void setSecondaryProtocol(ProtocolHandler* secondary) { _secondaryProtocol = secondary; }
   bool triggerButton(const FirmwareButton& button);
   void update();
 
@@ -23,6 +24,7 @@ public:
 
 private:
   ProtocolHandler* _protocol = nullptr;
+  ProtocolHandler* _secondaryProtocol = nullptr;
   bool _hidReady = false;
   bool _testMode = false;
   bool _running = false;
@@ -32,4 +34,5 @@ private:
 
   void sendHidKeyReport(uint8_t modifiers, uint8_t hidUsageId);
   void releaseAllHidKeys();
+  bool emitMacroEvent(const char* macroId, int slotIndex, bool testMode);
 };

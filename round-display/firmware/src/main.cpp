@@ -13,12 +13,14 @@
 #include "macro_engine.h"
 #include "device_manager.h"
 #include "diagnostics_manager.h"
+#include "wifi_manager.h"
 
 #if RMC_ENABLE_USB_HID
 #include "USB.h"
 #endif
 
 static ProtocolHandler    g_protocol;
+static ProtocolHandler    g_wifiProtocol;
 static ConfigManager      g_config;
 static ImageManager       g_images;
 static DisplayManager     g_display;
@@ -26,9 +28,31 @@ static TouchManager       g_touch;
 static MacroEngine        g_macro;
 static DeviceManager      g_device;
 static DiagnosticsManager g_diagnostics;
+static WifiManager        g_wifi;
 
 static unsigned long g_highlightResetAtMs = 0;
 static unsigned long g_pageIndicatorUntilMs = 0;
+
+static bool     g_pomoRunning = false;
+static bool     g_pomoIsBreak = false;
+static uint32_t g_pomoRemainingSec = 25 * 60;
+static uint32_t g_pomoTotalSec = 25 * 60;
+static unsigned long g_pomoLastTickMs = 0;
+
+static uint32_t getPomodoroFocusSec() {
+  return static_cast<uint32_t>(g_config.getCurrent().pomodoroFocusMin) * 60UL;
+}
+
+static uint32_t getPomodoroBreakSec() {
+  return static_cast<uint32_t>(g_config.getCurrent().pomodoroBreakMin) * 60UL;
+}
+
+static void syncPomodoroDurationIfIdle() {
+  if (!g_pomoRunning) {
+    g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
+    g_pomoRemainingSec = g_pomoTotalSec;
+  }
+}
 
 static void appendImageMetadata(JsonObject& data) {
   data["activePageIndex"] = g_config.getCurrent().activePageIndex;
@@ -39,19 +63,24 @@ static void appendImageMetadata(JsonObject& data) {
 }
 
 static void renderCurrentMode(bool showPageIndicator = false) {
-  if (g_touch.getMode() == ControllerInputMode::MOUSE_MODE) {
+  ControllerInputMode mode = g_touch.getMode();
+  if (mode == ControllerInputMode::MOUSE_MODE) {
     g_display.renderMouseMode(g_config.getCurrent(), 180, 180, "TOUCHPAD");
+  } else if (mode == ControllerInputMode::POMODORO_MODE) {
+    g_display.renderPomodoroMode(g_config.getCurrent(), g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
+  } else if (mode == ControllerInputMode::CALENDAR_MODE) {
+    g_display.renderCalendarMode(g_config.getCurrent(), &g_images);
   } else {
     g_display.render(g_config.getCurrent(), &g_images, -1, showPageIndicator);
   }
 }
 
-static void handleProtocolMessage(const JsonDocument& doc) {
+static void handleProtocolMessage(ProtocolHandler& sender, const JsonDocument& doc) {
   const char* reqId = doc["requestId"] | "unknown";
   const char* cmd   = doc["command"] | "";
 
   if (strcmp(cmd, "HELLO") == 0) {
-    g_protocol.sendAck(reqId, "HELLO_OK");
+    sender.sendAck(reqId, "HELLO_OK");
     return;
   }
 
@@ -64,7 +93,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     JsonObject data = resp["data"].to<JsonObject>();
     g_device.populateInfo(data, g_macro.isHidReady());
     appendImageMetadata(data);
-    g_protocol.sendFrame(resp);
+    sender.sendFrame(resp);
     return;
   }
 
@@ -77,7 +106,7 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     JsonObject data = resp["data"].to<JsonObject>();
     g_device.populateStatus(data, g_config, g_display, g_touch, g_macro, g_diagnostics);
     appendImageMetadata(data);
-    g_protocol.sendFrame(resp);
+    sender.sendFrame(resp);
     return;
   }
 
@@ -85,21 +114,22 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     JsonObjectConst cfgObj = doc["data"]["config"].as<JsonObjectConst>();
     if (cfgObj.isNull()) {
       g_diagnostics.recordError("ERR_BAD_CONFIG", "Missing data.config object");
-      g_protocol.sendError(reqId, "ERR_BAD_CONFIG", "Missing data.config object", true);
+      sender.sendError(reqId, "ERR_BAD_CONFIG", "Missing data.config object", true);
       return;
     }
 
     String err;
     if (!g_config.applyAndSave(cfgObj, err)) {
       g_diagnostics.recordError("ERR_CONFIG_SAVE", err.c_str());
-      g_protocol.sendError(reqId, "ERR_CONFIG_SAVE", err.c_str(), true);
+      sender.sendError(reqId, "ERR_CONFIG_SAVE", err.c_str(), true);
       return;
     }
 
     g_diagnostics.clearError();
     g_macro.setTestMode(g_config.getCurrent().testMode);
+    syncPomodoroDurationIfIdle();
     renderCurrentMode();
-    g_protocol.sendAck(reqId, "CONFIG_APPLIED");
+    sender.sendAck(reqId, "CONFIG_APPLIED");
     return;
   }
 
@@ -117,29 +147,32 @@ static void handleProtocolMessage(const JsonDocument& doc) {
         resp["data"]["config"] = parsedCfg.as<JsonVariant>();
       }
     }
-    g_protocol.sendFrame(resp);
+    sender.sendFrame(resp);
     return;
   }
 
   if (strcmp(cmd, "RESET_CONFIG") == 0) {
     bool confirmed = doc["data"]["confirm"] | false;
     if (!confirmed) {
-      g_protocol.sendError(reqId, "ERR_CONFIRM_REQUIRED", "RESET_CONFIG requires data.confirm=true", true);
+      sender.sendError(reqId, "ERR_CONFIRM_REQUIRED", "RESET_CONFIG requires data.confirm=true", true);
       return;
     }
 
     String err;
     if (!g_config.resetStoredConfig(err)) {
       g_diagnostics.recordError("ERR_RESET_FAILED", err.c_str());
-      g_protocol.sendError(reqId, "ERR_RESET_FAILED", err.c_str(), true);
+      sender.sendError(reqId, "ERR_RESET_FAILED", err.c_str(), true);
       return;
     }
 
     g_images.clearAllImages();
     g_diagnostics.clearError();
     g_macro.setTestMode(g_config.getCurrent().testMode);
+    g_pomoRunning = false;
+    g_pomoIsBreak = false;
+    syncPomodoroDurationIfIdle();
     renderCurrentMode();
-    g_protocol.sendAck(reqId, "CONFIG_RESET");
+    sender.sendAck(reqId, "CONFIG_RESET");
     return;
   }
 
@@ -150,10 +183,10 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     uint32_t crc32 = doc["data"]["crc32"] | 0UL;
     String err;
     if (!g_images.beginUpload(pageIndex, imageId, totalBytes, crc32, err)) {
-      g_protocol.sendError(reqId, "ERR_IMAGE_BEGIN", err.c_str(), true);
+      sender.sendError(reqId, "ERR_IMAGE_BEGIN", err.c_str(), true);
       return;
     }
-    g_protocol.sendAck(reqId, "IMAGE_UPLOAD_STARTED");
+    sender.sendAck(reqId, "IMAGE_UPLOAD_STARTED");
     return;
   }
 
@@ -163,10 +196,10 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     const char* b64 = doc["data"]["data"] | "";
     String err;
     if (!g_images.writeChunk(pageIndex, chunkIndex, b64, err)) {
-      g_protocol.sendError(reqId, "ERR_IMAGE_CHUNK", err.c_str(), true);
+      sender.sendError(reqId, "ERR_IMAGE_CHUNK", err.c_str(), true);
       return;
     }
-    g_protocol.sendAck(reqId, "IMAGE_CHUNK_OK");
+    sender.sendAck(reqId, "IMAGE_CHUNK_OK");
     return;
   }
 
@@ -176,13 +209,14 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     uint32_t crc32 = doc["data"]["crc32"] | 0UL;
     String err;
     if (!g_images.finishUpload(pageIndex, imageId, crc32, err)) {
-      g_protocol.sendError(reqId, "ERR_IMAGE_END", err.c_str(), true);
+      sender.sendError(reqId, "ERR_IMAGE_END", err.c_str(), true);
       return;
     }
-    if (pageIndex == g_config.getCurrent().activePageIndex) {
+    if (pageIndex == g_config.getCurrent().activePageIndex ||
+        (pageIndex == 4 && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
       renderCurrentMode();
     }
-    g_protocol.sendAck(reqId, "IMAGE_APPLIED");
+    sender.sendAck(reqId, "IMAGE_APPLIED");
     return;
   }
 
@@ -190,17 +224,80 @@ static void handleProtocolMessage(const JsonDocument& doc) {
     int pageIndex = doc["data"]["pageIndex"] | 0;
     String err;
     if (!g_images.clearPageImage(pageIndex, err)) {
-      g_protocol.sendError(reqId, "ERR_IMAGE_CLEAR", err.c_str(), true);
+      sender.sendError(reqId, "ERR_IMAGE_CLEAR", err.c_str(), true);
       return;
     }
-    if (pageIndex == g_config.getCurrent().activePageIndex) {
+    if (pageIndex == g_config.getCurrent().activePageIndex ||
+        (pageIndex == 4 && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
       renderCurrentMode();
     }
-    g_protocol.sendAck(reqId, "IMAGE_CLEARED");
+    sender.sendAck(reqId, "IMAGE_CLEARED");
     return;
   }
 
-  g_protocol.sendError(reqId, "ERR_UNKNOWN_CMD", "Unsupported protocol command", true);
+  if (strcmp(cmd, "WIFI_SCAN") == 0) {
+    JsonDocument resp;
+    resp["version"] = RMC_PROTOCOL_VERSION;
+    resp["requestId"] = reqId;
+    resp["command"] = "ACK";
+    resp["timestampMs"] = millis();
+    JsonArray networks = resp["data"]["networks"].to<JsonArray>();
+    String err;
+    if (!g_wifi.scanNetworks(networks, err)) {
+      sender.sendError(reqId, "ERR_WIFI_SCAN", err.c_str(), true);
+      return;
+    }
+    sender.sendFrame(resp);
+    return;
+  }
+
+  if (strcmp(cmd, "WIFI_GET_STATUS") == 0) {
+    JsonDocument resp;
+    resp["version"] = RMC_PROTOCOL_VERSION;
+    resp["requestId"] = reqId;
+    resp["command"] = "ACK";
+    resp["timestampMs"] = millis();
+    JsonObject wifiObj = resp["data"]["wifi"].to<JsonObject>();
+    g_wifi.populateStatus(wifiObj);
+    sender.sendFrame(resp);
+    return;
+  }
+
+  if (strcmp(cmd, "WIFI_SET_CONFIG") == 0) {
+    String ssid = doc["data"]["ssid"] | "";
+    String password = doc["data"]["password"] | "";
+    bool autoConnect = doc["data"]["autoConnect"] | true;
+    String err;
+    if (!g_wifi.connectAndSave(ssid, password, autoConnect, err)) {
+      sender.sendError(reqId, "ERR_WIFI_CONNECT", err.c_str(), true);
+      return;
+    }
+    JsonDocument resp;
+    resp["version"] = RMC_PROTOCOL_VERSION;
+    resp["requestId"] = reqId;
+    resp["command"] = "ACK";
+    resp["timestampMs"] = millis();
+    JsonObject wifiObj = resp["data"]["wifi"].to<JsonObject>();
+    g_wifi.populateStatus(wifiObj);
+    sender.sendFrame(resp);
+    return;
+  }
+
+  if (strcmp(cmd, "WIFI_DISCONNECT") == 0) {
+    bool clearSaved = doc["data"]["clear"] | false;
+    g_wifi.disconnectAndClear(clearSaved);
+    JsonDocument resp;
+    resp["version"] = RMC_PROTOCOL_VERSION;
+    resp["requestId"] = reqId;
+    resp["command"] = "ACK";
+    resp["timestampMs"] = millis();
+    JsonObject wifiObj = resp["data"]["wifi"].to<JsonObject>();
+    g_wifi.populateStatus(wifiObj);
+    sender.sendFrame(resp);
+    return;
+  }
+
+  sender.sendError(reqId, "ERR_UNKNOWN_CMD", "Unsupported protocol command", true);
 }
 
 void setup() {
@@ -222,13 +319,17 @@ void setup() {
   Serial.enableReboot(true);
 #endif
   g_protocol.begin(&Serial, handleProtocolMessage);
+  g_wifiProtocol.begin(nullptr, handleProtocolMessage);
+  g_macro.setSecondaryProtocol(&g_wifiProtocol);
 
   // 4. Initialize LittleFS Storage, Load Persisted Multi-Page Config & PSRAM Page Images
   if (!g_config.begin()) {
     g_diagnostics.recordError("WARN_NO_STORED_CONFIG", "Loaded fallback defaults");
   }
   g_images.begin();
+  g_wifi.begin();
   g_macro.setTestMode(g_config.getCurrent().testMode);
+  syncPomodoroDurationIfIdle();
 
   // 5. Initialize 360x360 Display (ST77916 QSPI) & Capacitive Touch (CST816S I2C)
   if (!g_display.begin()) {
@@ -243,8 +344,11 @@ void setup() {
 }
 
 void loop() {
-  // 1. Process incoming USB CDC Protocol V2 frames
+  // 1. Process incoming USB CDC & Wi-Fi TCP Protocol V2 frames
   g_protocol.poll();
+  g_wifi.update();
+  g_wifiProtocol.setStream(g_wifi.getClient());
+  g_wifiProtocol.poll();
 
   // 2. Step non-blocking macro execution state machine
   g_macro.update();
@@ -309,6 +413,29 @@ void loop() {
       g_display.renderMouseMode(cfg, evt.x, evt.y, "RIGHT CLICK");
       break;
 
+    case TouchGestureType::EDGE_SWIPE_TO_POMODORO:
+    case TouchGestureType::EDGE_SWIPE_TO_MACRO:
+    case TouchGestureType::SUBMODE_SWIPE_NEXT:
+    case TouchGestureType::SUBMODE_SWIPE_PREV:
+      g_highlightResetAtMs = 0;
+      g_pageIndicatorUntilMs = 0;
+      renderCurrentMode();
+      break;
+
+    case TouchGestureType::POMODORO_TAP:
+      if (evt.x >= 124 && evt.x <= 236 && evt.y >= 244 && evt.y <= 290) {
+        // RESET button tapped
+        g_pomoRunning = false;
+        g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
+        g_pomoRemainingSec = g_pomoTotalSec;
+      } else {
+        // Toggle start/pause
+        g_pomoRunning = !g_pomoRunning;
+        g_pomoLastTickMs = millis();
+      }
+      g_display.renderPomodoroMode(cfg, g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
+      break;
+
     case TouchGestureType::NONE:
     default:
       break;
@@ -327,6 +454,24 @@ void loop() {
     g_pageIndicatorUntilMs = 0;
     if (g_touch.getMode() == ControllerInputMode::MACRO_MODE) {
       g_display.render(g_config.getCurrent(), &g_images, -1, false);
+    }
+  }
+
+  // 6. Pomodoro 1-second timer tick (non-blocking)
+  if (g_pomoRunning && (millis() - g_pomoLastTickMs) >= 1000UL) {
+    g_pomoLastTickMs += 1000UL;
+    if (g_pomoRemainingSec > 0) {
+      g_pomoRemainingSec--;
+    }
+    if (g_pomoRemainingSec == 0) {
+      g_pomoIsBreak = !g_pomoIsBreak;
+      g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
+      g_pomoRemainingSec = g_pomoTotalSec;
+      g_pomoRunning = false;
+    }
+    if (g_touch.getMode() == ControllerInputMode::POMODORO_MODE) {
+      g_display.renderPomodoroMode(
+          g_config.getCurrent(), g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
     }
   }
 }

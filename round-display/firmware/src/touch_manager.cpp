@@ -173,7 +173,15 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
           evt.y = pt.y;
           return evt;
         }
-      } else {
+      } else if (_mode == ControllerInputMode::POMODORO_MODE) {
+        _pendingTapCount = 0;
+        _pendingTapsInCenter = false;
+        evt.type = TouchGestureType::POMODORO_TAP;
+        evt.currentMode = _mode;
+        evt.x = _downX;
+        evt.y = _downY;
+        return evt;
+      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
         _lastX = pt.x;
         _lastY = pt.y;
       }
@@ -189,20 +197,59 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
     const int16_t totalDy = _lastY - _downY;
     const float totalMove = hypotf(static_cast<float>(totalDx), static_cast<float>(totalDy));
 
-    // 1. Horizontal Swipe detection in MACRO_MODE (strictly separated from taps)
-    if (_mode == ControllerInputMode::MACRO_MODE && _isDragging) {
+    // 1. Swipe detection in MACRO_MODE / POMODORO_MODE / CALENDAR_MODE (strictly separated from taps)
+    if ((_mode == ControllerInputMode::MACRO_MODE ||
+         _mode == ControllerInputMode::POMODORO_MODE ||
+         _mode == ControllerInputMode::CALENDAR_MODE) &&
+        _isDragging) {
       _isDragging = false;
       const float absDx = fabsf(static_cast<float>(totalDx));
       const float absDy = fabsf(static_cast<float>(totalDy));
+
+      // Vertical edge swipe: Top-down (downY <= 130, dy > 0) or Bottom-up (downY >= 250, dy < 0)
+      if (absDy >= SWIPE_MIN_DIST_PX &&
+          absDy > absDx * SWIPE_AXIS_RATIO &&
+          duration <= SWIPE_MAX_DURATION_MS) {
+        const bool isTopPullDown = (_downY <= 130 && totalDy > 0);
+        const bool isBottomPullUp = (_downY >= 250 && totalDy < 0);
+        if (isTopPullDown || isBottomPullUp) {
+          _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
+          _pendingTapCount = 0;
+          _pendingTapsInCenter = false;
+          if (_mode == ControllerInputMode::MACRO_MODE) {
+            _mode = ControllerInputMode::POMODORO_MODE;
+            evt.type = TouchGestureType::EDGE_SWIPE_TO_POMODORO;
+          } else {
+            _mode = ControllerInputMode::MACRO_MODE;
+            evt.type = TouchGestureType::EDGE_SWIPE_TO_MACRO;
+          }
+          evt.currentMode = _mode;
+          evt.dx = totalDx;
+          evt.dy = totalDy;
+          return evt;
+        }
+      }
+
+      // Horizontal swipe: Page switch in MACRO_MODE, or Pomodoro <-> Calendar in utility modes
       if (absDx >= SWIPE_MIN_DIST_PX &&
           absDx > absDy * SWIPE_AXIS_RATIO &&
           duration <= SWIPE_MAX_DURATION_MS) {
         _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
         _pendingTapCount = 0;
         _pendingTapsInCenter = false;
-        evt.type = (totalDx < 0)
-            ? TouchGestureType::PAGE_SWIPE_NEXT
-            : TouchGestureType::PAGE_SWIPE_PREV;
+        if (_mode == ControllerInputMode::MACRO_MODE) {
+          evt.type = (totalDx < 0)
+              ? TouchGestureType::PAGE_SWIPE_NEXT
+              : TouchGestureType::PAGE_SWIPE_PREV;
+        } else {
+          _mode = (_mode == ControllerInputMode::POMODORO_MODE)
+              ? ControllerInputMode::CALENDAR_MODE
+              : ControllerInputMode::POMODORO_MODE;
+          evt.type = (totalDx < 0)
+              ? TouchGestureType::SUBMODE_SWIPE_NEXT
+              : TouchGestureType::SUBMODE_SWIPE_PREV;
+          evt.currentMode = _mode;
+        }
         evt.dx = totalDx;
         evt.dy = totalDy;
         return evt;
@@ -234,8 +281,6 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
             evt.y = _downY;
             return evt;
           }
-        }
-
         } else if (config.layout != "CUSTOM_ZONES" && !inCenter) {
           // Outer ring button press in radial Macro Mode
           int slot = hitTest(_downX, _downY, config.layout);
@@ -254,7 +299,15 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
         // Empty space (no macro configured) or center: 3-tap switches to Mouse Mode
         if (_pendingTapCount > 0 && _pendingTapsInCenter && (now - _lastTapUpMs) <= MULTI_TAP_WINDOW_MS) {
           _pendingTapCount++;
-        } else {
+        } else if (_mode == ControllerInputMode::POMODORO_MODE) {
+        _pendingTapCount = 0;
+        _pendingTapsInCenter = false;
+        evt.type = TouchGestureType::POMODORO_TAP;
+        evt.currentMode = _mode;
+        evt.x = _downX;
+        evt.y = _downY;
+        return evt;
+      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
           _pendingTapCount = 1;
           _pendingTapsInCenter = true;
         }
@@ -272,7 +325,15 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
           evt.y = _downY;
           return evt;
         }
-      } else {
+      } else if (_mode == ControllerInputMode::POMODORO_MODE) {
+        _pendingTapCount = 0;
+        _pendingTapsInCenter = false;
+        evt.type = TouchGestureType::POMODORO_TAP;
+        evt.currentMode = _mode;
+        evt.x = _downX;
+        evt.y = _downY;
+        return evt;
+      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
         // MOUSE_MODE short tap: buffer within MULTI_TAP_WINDOW_MS to distinguish 1x, 2x, 3x(center)
         const float distFromPrevTap = hypotf(static_cast<float>(_downX - _lastTapX), static_cast<float>(_downY - _lastTapY));
         if (_pendingTapCount > 0 &&
@@ -280,7 +341,15 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
             distFromPrevTap <= MULTI_TAP_MAX_DIST_PX) {
           _pendingTapCount++;
           _pendingTapsInCenter = _pendingTapsInCenter && inCenter;
-        } else {
+        } else if (_mode == ControllerInputMode::POMODORO_MODE) {
+        _pendingTapCount = 0;
+        _pendingTapsInCenter = false;
+        evt.type = TouchGestureType::POMODORO_TAP;
+        evt.currentMode = _mode;
+        evt.x = _downX;
+        evt.y = _downY;
+        return evt;
+      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
           _pendingTapCount = 1;
           _pendingTapsInCenter = inCenter;
         }

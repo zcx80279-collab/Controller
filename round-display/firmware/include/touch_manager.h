@@ -12,6 +12,8 @@ struct TouchPoint {
 enum class ControllerInputMode : uint8_t {
   MACRO_MODE = 0,
   MOUSE_MODE = 1,
+  POMODORO_MODE = 2,
+  CALENDAR_MODE = 3,
 };
 
 enum class TouchGestureType : uint8_t {
@@ -23,6 +25,11 @@ enum class TouchGestureType : uint8_t {
   MOUSE_RIGHT_CLICK,
   PAGE_SWIPE_NEXT,
   PAGE_SWIPE_PREV,
+  EDGE_SWIPE_TO_POMODORO,
+  EDGE_SWIPE_TO_MACRO,
+  SUBMODE_SWIPE_NEXT,
+  SUBMODE_SWIPE_PREV,
+  POMODORO_TAP,
 };
 
 struct TouchInteractionEvent {

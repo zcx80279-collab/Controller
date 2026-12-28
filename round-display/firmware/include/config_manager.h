@@ -58,6 +58,8 @@ struct FirmwareDeviceConfig {
   std::vector<FirmwarePageConfig> pages;
   bool testMode = false;
   uint8_t mouseCursorSpeed = 2;
+  uint16_t pomodoroFocusMin = 25;
+  uint16_t pomodoroBreakMin = 5;
   bool loadedFromStorage = false;
 };
 

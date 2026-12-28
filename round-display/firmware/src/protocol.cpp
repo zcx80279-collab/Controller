@@ -6,6 +6,13 @@ void ProtocolHandler::begin(Stream* serialStream, MessageCallback onMessage) {
   _rxBuffer.reserve(2048);
 }
 
+void ProtocolHandler::setStream(Stream* stream) {
+  if (_stream != stream) {
+    _stream = stream;
+    _rxBuffer = "";
+  }
+}
+
 uint16_t ProtocolHandler::crc16Ccitt(const uint8_t* data, size_t length) {
   uint16_t crc = 0xFFFF;
   for (size_t i = 0; i < length; ++i) {
@@ -86,7 +93,7 @@ void ProtocolHandler::processLine(const String& line) {
   }
 
   if (_onMessage) {
-    _onMessage(doc);
+    _onMessage(*this, doc);
   }
 }
 
