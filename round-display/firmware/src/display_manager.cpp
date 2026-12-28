@@ -8,6 +8,8 @@
 // QSPI bus & ST77916 panel driver (Pins from board_config.h — verify on physical JC3636W518C)
 static Arduino_DataBus* s_bus = nullptr;
 static Arduino_GFX* s_gfx = nullptr;
+// Off-screen frame for the timer (PSRAM), so per-second redraws do not flicker.
+static Arduino_Canvas* s_canvas = nullptr;
 #endif
 
 static int getOuterCount(const String& layout) {
@@ -276,81 +278,101 @@ void DisplayManager::renderMouseMode(
 #endif
 }
 
-void DisplayManager::renderPomodoroMode(
+void DisplayManager::setPressedSlot(
     const FirmwareDeviceConfig& config,
-    uint32_t remainingSec,
-    uint32_t totalSec,
-    bool running,
-    bool isBreak) {
+    const ImageManager* imageMgr,
+    int slotIndex) {
+  if (_lastPressedSlot == slotIndex) return;
+  render(config, imageMgr, slotIndex, false);
+}
+
+void DisplayManager::renderTimer(const PomodoroTimer& timer, const ImageManager* imageMgr, uint32_t nowMs) {
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
 
   const int cx = RMC_DISPLAY_WIDTH / 2;
   const int cy = RMC_DISPLAY_HEIGHT / 2;
 
-  s_gfx->fillScreen(0x0842);
+  if (!s_canvas) {
+    s_canvas = new Arduino_Canvas(RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT, s_gfx);
+    if (!s_canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+      delete s_canvas;
+      s_canvas = nullptr;
+    }
+  }
+  Arduino_GFX* g = s_canvas ? static_cast<Arduino_GFX*>(s_canvas) : s_gfx;
 
-  const uint16_t trackColor = 0x18E5;
-  const uint16_t activeColor = isBreak ? 0x07FF : 0x5F5A; // Cyan for break, Mint for focus
-  const float ratio = (totalSec > 0)
-      ? static_cast<float>(remainingSec) / static_cast<float>(totalSec)
-      : 0.0f;
-  const int sweepDeg = static_cast<int>(ratio * 360.0f);
+  const TimerState state = timer.state();
+  const uint32_t remaining = timer.remainingMs(nowMs);
+  const float elapsed = 1.0f - static_cast<float>(remaining) / static_cast<float>(timer.durationMs());
+  const uint16_t* image = imageMgr ? imageMgr->getPageBuffer(RMC_IMAGE_TIMER_SLOT) : nullptr;
 
-  // Draw circular track & progress ring
-  for (int deg = 0; deg < 360; deg += 2) {
-    float rad = static_cast<float>(deg - 90) * 0.01745329f;
-    uint16_t c = (deg <= sweepDeg) ? activeColor : trackColor;
-    for (int r = 162; r <= 170; ++r) {
-      int px = cx + static_cast<int>(cosf(rad) * r);
-      int py = cy + static_cast<int>(sinf(rad) * r);
-      s_gfx->drawPixel(px, py, c);
+  g->fillScreen(0x0000);
+
+  if (image) {
+    // No ring: the picture is uncovered clockwise from 12 o'clock like a sweeping hand
+    if (s_canvas) {
+      uint16_t* frame = s_canvas->getFramebuffer();
+      const float sweep = elapsed * 2.0f * static_cast<float>(M_PI);
+      for (int y = 0; y < RMC_DISPLAY_HEIGHT; ++y) {
+        for (int x = 0; x < RMC_DISPLAY_WIDTH; ++x) {
+          const int i = y * RMC_DISPLAY_WIDTH + x;
+          if (state == TimerState::IDLE) {
+            frame[i] = (image[i] >> 2) & 0x39E7;  // faint preview (25%)
+          } else if (state == TimerState::DONE) {
+            frame[i] = image[i];
+          } else {
+            float angle = atan2f(static_cast<float>(x - cx), static_cast<float>(cy - y));
+            if (angle < 0) angle += 2.0f * static_cast<float>(M_PI);
+            if (angle < sweep) frame[i] = image[i];
+          }
+        }
+      }
+    } else if (state == TimerState::DONE) {
+      g->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(image), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+    }
+  } else {
+    const uint16_t accent = state == TimerState::PAUSED ? 0xFDE4 : state == TimerState::DONE ? 0x4EF0 : 0xFB90;
+    // Ring: remaining time, with the gap opening at 12 o'clock and growing clockwise
+    g->fillArc(cx, cy, 170, 152, 0, 360, 0x2104);
+    if (state == TimerState::DONE) {
+      g->fillArc(cx, cy, 170, 152, 0, 360, accent);
+    } else if (elapsed < 0.999f) {
+      g->fillArc(cx, cy, 170, 152, 270.0f + 360.0f * elapsed, 270.0f, accent);
     }
   }
 
-  s_gfx->setTextColor(0x94B2);
-  s_gfx->setTextSize(2);
-  const char* title = isBreak ? "BREAK TIME" : "POMODORO";
-  s_gfx->setCursor(cx - static_cast<int16_t>(strlen(title) * 6), 62);
-  s_gfx->print(title);
+  // Centered text with a 2px drop shadow (built-in font cell is 6x8)
+  auto text = [&](const char* str, int y, uint8_t size, uint16_t color) {
+    const int x = cx - static_cast<int>(strlen(str)) * 3 * size;
+    g->setTextSize(size);
+    g->setTextColor(0x0000);
+    g->setCursor(x + 2, y + 2);
+    g->print(str);
+    g->setTextColor(color);
+    g->setCursor(x, y);
+    g->print(str);
+  };
 
-  char timeBuf[16];
-  uint32_t mins = remainingSec / 60;
-  uint32_t secs = remainingSec % 60;
-  snprintf(timeBuf, sizeof(timeBuf), "%02lu:%02lu",
-           static_cast<unsigned long>(mins),
-           static_cast<unsigned long>(secs));
+  if (!(state == TimerState::DONE && image)) {
+    const uint32_t totalSec = (remaining + 999) / 1000;
+    char clock[8];
+    snprintf(clock, sizeof(clock), "%02u:%02u",
+             static_cast<unsigned>(totalSec / 60), static_cast<unsigned>(totalSec % 60));
+    text(clock, cy - 32, 8, 0xFFFF);
+  }
 
-  s_gfx->setTextColor(activeColor);
-  s_gfx->setTextSize(6);
-  s_gfx->setCursor(cx - 90, 128);
-  s_gfx->print(timeBuf);
+  const char* hint = state == TimerState::IDLE      ? "DRAG UP/DOWN  TAP:START"
+                     : state == TimerState::RUNNING ? "TAP:PAUSE  HOLD:RESET"
+                     : state == TimerState::PAUSED  ? "PAUSED  TAP:RESUME"
+                                                    : "DONE!  TAP";
+  text(hint, cy + 92, state == TimerState::DONE ? 2 : 1, 0xC618);
 
-  s_gfx->setTextColor(running ? 0xFFFF : 0xBDD7);
-  s_gfx->setTextSize(2);
-  const char* stateText = running ? "RUNNING (TAP)" : "PAUSED (TAP)";
-  s_gfx->setCursor(cx - static_cast<int16_t>(strlen(stateText) * 6), 196);
-  s_gfx->print(stateText);
-
-  // Reset / Switch button area (y: 248..286)
-  s_gfx->drawRoundRect(cx - 56, 248, 112, 34, 8, 0x4A69);
-  s_gfx->setTextColor(0xDEDB);
-  s_gfx->setTextSize(2);
-  s_gfx->setCursor(cx - 30, 257);
-  s_gfx->print("RESET");
-
-  s_gfx->setTextColor(0x6B4D);
-  s_gfx->setTextSize(1);
-  s_gfx->setCursor(cx - 60, 306);
-  s_gfx->print("L/R SWIPE: CALENDAR");
-  s_gfx->setCursor(cx - 57, 320);
-  s_gfx->print("EDGE SWIPE: MACROS");
+  if (s_canvas) s_canvas->flush();
 #else
-  (void)config;
-  (void)remainingSec;
-  (void)totalSec;
-  (void)running;
-  (void)isBreak;
+  (void)timer;
+  (void)imageMgr;
+  (void)nowMs;
 #endif
 }
 
@@ -359,53 +381,47 @@ void DisplayManager::renderCalendarMode(
     const ImageManager* imageMgr) {
 #if RMC_ENABLE_ST77916_DRIVER
   if (!_ready || !s_gfx) return;
+  Arduino_GFX* g = s_canvas ? static_cast<Arduino_GFX*>(s_canvas) : s_gfx;
 
-  if (imageMgr && imageMgr->hasPageImage(4)) {
-    const uint16_t* buf = imageMgr->getPageBuffer(4);
+  if (imageMgr && imageMgr->hasPageImage(RMC_IMAGE_CALENDAR_SLOT)) {
+    const uint16_t* buf = imageMgr->getPageBuffer(RMC_IMAGE_CALENDAR_SLOT);
     if (buf) {
-      s_gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(buf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+      g->draw16bitRGBBitmap(0, 0, const_cast<uint16_t*>(buf), RMC_DISPLAY_WIDTH, RMC_DISPLAY_HEIGHT);
+      if (s_canvas) s_canvas->flush();
       return;
     }
   }
 
   const int cx = RMC_DISPLAY_WIDTH / 2;
-  const int cy = RMC_DISPLAY_HEIGHT / 2;
-  s_gfx->fillScreen(0x0842);
-  s_gfx->drawCircle(cx, cy, 168, 0x5F5A);
-  s_gfx->drawCircle(cx, cy, 166, 0x5F5A);
+  g->fillScreen(0x0842);
+  g->drawCircle(cx, RMC_DISPLAY_HEIGHT / 2, 168, 0x5F5A);
+  g->drawCircle(cx, RMC_DISPLAY_HEIGHT / 2, 166, 0x5F5A);
 
-  s_gfx->setTextColor(0x94B2);
-  s_gfx->setTextSize(2);
-  s_gfx->setCursor(cx - 60, 88);
-  s_gfx->print("NEXT EVENT");
+  g->setTextColor(0x94B2);
+  g->setTextSize(2);
+  g->setCursor(cx - 60, 88);
+  g->print("NEXT EVENT");
 
-  s_gfx->setTextColor(0x5F5A);
-  s_gfx->setTextSize(3);
-  s_gfx->setCursor(cx - 63, 146);
-  s_gfx->print("NO DATA");
+  g->setTextColor(0x5F5A);
+  g->setTextSize(3);
+  g->setCursor(cx - 63, 146);
+  g->print("NO DATA");
 
-  s_gfx->setTextColor(0xBDD7);
-  s_gfx->setTextSize(1);
-  s_gfx->setCursor(cx - 66, 206);
-  s_gfx->print("Sync Google Calendar");
-  s_gfx->setCursor(cx - 48, 222);
-  s_gfx->print("from PC App");
+  g->setTextColor(0xBDD7);
+  g->setTextSize(1);
+  g->setCursor(cx - 66, 206);
+  g->print("Sync Google Calendar");
+  g->setCursor(cx - 48, 222);
+  g->print("from PC App");
 
-  s_gfx->setTextColor(0x6B4D);
-  s_gfx->setCursor(cx - 60, 306);
-  s_gfx->print("L/R SWIPE: POMODORO");
-  s_gfx->setCursor(cx - 57, 320);
-  s_gfx->print("EDGE SWIPE: MACROS");
+  g->setTextColor(0x6B4D);
+  g->setCursor(cx - 54, 306);
+  g->print("L/R SWIPE: TIMER");
+  g->setCursor(cx - 57, 320);
+  g->print("EDGE SWIPE: MACROS");
+  if (s_canvas) s_canvas->flush();
 #else
   (void)config;
   (void)imageMgr;
 #endif
-}
-
-void DisplayManager::setPressedSlot(
-    const FirmwareDeviceConfig& config,
-    const ImageManager* imageMgr,
-    int slotIndex) {
-  if (_lastPressedSlot == slotIndex) return;
-  render(config, imageMgr, slotIndex, false);
 }

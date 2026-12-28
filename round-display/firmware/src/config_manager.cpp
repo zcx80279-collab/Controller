@@ -106,8 +106,6 @@ void ConfigManager::loadFallbackDefaults() {
   _current.circularTransition = true;
   _current.testMode = false;
   _current.mouseCursorSpeed = 2;
-  _current.pomodoroFocusMin = 25;
-  _current.pomodoroBreakMin = 5;
   _current.loadedFromStorage = false;
   _rawJson = "";
 
@@ -184,8 +182,6 @@ bool ConfigManager::parseConfigJson(const String& jsonStr, FirmwareDeviceConfig&
   outCfg.circularTransition = (strcmp(transMode, "STOP_AT_ENDS") != 0);
   outCfg.testMode = doc["testMode"] | false;
   outCfg.mouseCursorSpeed = constrain(doc["mouseCursorSpeed"] | 2, 1, 5);
-  outCfg.pomodoroFocusMin = static_cast<uint16_t>(constrain(doc["pomodoroFocusMin"] | 25, 1, 180));
-  outCfg.pomodoroBreakMin = static_cast<uint16_t>(constrain(doc["pomodoroBreakMin"] | 5, 1, 60));
 
   JsonArrayConst pagesArr = doc["pages"].as<JsonArrayConst>();
   if (!pagesArr.isNull() && pagesArr.size() > 0) {

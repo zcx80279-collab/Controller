@@ -29,30 +29,16 @@ static MacroEngine        g_macro;
 static DeviceManager      g_device;
 static DiagnosticsManager g_diagnostics;
 static WifiManager        g_wifi;
+static PomodoroTimer      g_timer;
+static uint32_t           g_timerShownSecond = UINT32_MAX;
+
+static void renderTimerScreen() {
+  g_timerShownSecond = (g_timer.remainingMs(millis()) + 999) / 1000;
+  g_display.renderTimer(g_timer, &g_images, millis());
+}
 
 static unsigned long g_highlightResetAtMs = 0;
 static unsigned long g_pageIndicatorUntilMs = 0;
-
-static bool     g_pomoRunning = false;
-static bool     g_pomoIsBreak = false;
-static uint32_t g_pomoRemainingSec = 25 * 60;
-static uint32_t g_pomoTotalSec = 25 * 60;
-static unsigned long g_pomoLastTickMs = 0;
-
-static uint32_t getPomodoroFocusSec() {
-  return static_cast<uint32_t>(g_config.getCurrent().pomodoroFocusMin) * 60UL;
-}
-
-static uint32_t getPomodoroBreakSec() {
-  return static_cast<uint32_t>(g_config.getCurrent().pomodoroBreakMin) * 60UL;
-}
-
-static void syncPomodoroDurationIfIdle() {
-  if (!g_pomoRunning) {
-    g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
-    g_pomoRemainingSec = g_pomoTotalSec;
-  }
-}
 
 static void appendImageMetadata(JsonObject& data) {
   data["activePageIndex"] = g_config.getCurrent().activePageIndex;
@@ -63,13 +49,12 @@ static void appendImageMetadata(JsonObject& data) {
 }
 
 static void renderCurrentMode(bool showPageIndicator = false) {
-  ControllerInputMode mode = g_touch.getMode();
-  if (mode == ControllerInputMode::MOUSE_MODE) {
-    g_display.renderMouseMode(g_config.getCurrent(), 180, 180, "TOUCHPAD");
-  } else if (mode == ControllerInputMode::POMODORO_MODE) {
-    g_display.renderPomodoroMode(g_config.getCurrent(), g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
-  } else if (mode == ControllerInputMode::CALENDAR_MODE) {
+  if (g_touch.getMode() == ControllerInputMode::TIMER_MODE) {
+    renderTimerScreen();
+  } else if (g_touch.getMode() == ControllerInputMode::CALENDAR_MODE) {
     g_display.renderCalendarMode(g_config.getCurrent(), &g_images);
+  } else if (g_touch.getMode() == ControllerInputMode::MOUSE_MODE) {
+    g_display.renderMouseMode(g_config.getCurrent(), 180, 180, "TOUCHPAD");
   } else {
     g_display.render(g_config.getCurrent(), &g_images, -1, showPageIndicator);
   }
@@ -127,7 +112,6 @@ static void handleProtocolMessage(ProtocolHandler& sender, const JsonDocument& d
 
     g_diagnostics.clearError();
     g_macro.setTestMode(g_config.getCurrent().testMode);
-    syncPomodoroDurationIfIdle();
     renderCurrentMode();
     sender.sendAck(reqId, "CONFIG_APPLIED");
     return;
@@ -168,9 +152,6 @@ static void handleProtocolMessage(ProtocolHandler& sender, const JsonDocument& d
     g_images.clearAllImages();
     g_diagnostics.clearError();
     g_macro.setTestMode(g_config.getCurrent().testMode);
-    g_pomoRunning = false;
-    g_pomoIsBreak = false;
-    syncPomodoroDurationIfIdle();
     renderCurrentMode();
     sender.sendAck(reqId, "CONFIG_RESET");
     return;
@@ -213,7 +194,8 @@ static void handleProtocolMessage(ProtocolHandler& sender, const JsonDocument& d
       return;
     }
     if (pageIndex == g_config.getCurrent().activePageIndex ||
-        (pageIndex == 4 && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
+        (pageIndex == RMC_IMAGE_TIMER_SLOT && g_touch.getMode() == ControllerInputMode::TIMER_MODE) ||
+        (pageIndex == RMC_IMAGE_CALENDAR_SLOT && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
       renderCurrentMode();
     }
     sender.sendAck(reqId, "IMAGE_APPLIED");
@@ -228,7 +210,8 @@ static void handleProtocolMessage(ProtocolHandler& sender, const JsonDocument& d
       return;
     }
     if (pageIndex == g_config.getCurrent().activePageIndex ||
-        (pageIndex == 4 && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
+        (pageIndex == RMC_IMAGE_TIMER_SLOT && g_touch.getMode() == ControllerInputMode::TIMER_MODE) ||
+        (pageIndex == RMC_IMAGE_CALENDAR_SLOT && g_touch.getMode() == ControllerInputMode::CALENDAR_MODE)) {
       renderCurrentMode();
     }
     sender.sendAck(reqId, "IMAGE_CLEARED");
@@ -329,7 +312,6 @@ void setup() {
   g_images.begin();
   g_wifi.begin();
   g_macro.setTestMode(g_config.getCurrent().testMode);
-  syncPomodoroDurationIfIdle();
 
   // 5. Initialize 360x360 Display (ST77916 QSPI) & Capacitive Touch (CST816S I2C)
   if (!g_display.begin()) {
@@ -361,7 +343,11 @@ void loop() {
     case TouchGestureType::MODE_TOGGLED:
       g_highlightResetAtMs = 0;
       g_pageIndicatorUntilMs = 0;
-      if (evt.currentMode == ControllerInputMode::MOUSE_MODE) {
+      if (evt.currentMode == ControllerInputMode::TIMER_MODE) {
+        renderTimerScreen();
+      } else if (evt.currentMode == ControllerInputMode::CALENDAR_MODE) {
+        g_display.renderCalendarMode(cfg, &g_images);
+      } else if (evt.currentMode == ControllerInputMode::MOUSE_MODE) {
         g_display.renderMouseMode(cfg, 180, 180, "MOUSE MODE");
       } else {
         g_display.render(cfg, &g_images, -1, false);
@@ -413,32 +399,35 @@ void loop() {
       g_display.renderMouseMode(cfg, evt.x, evt.y, "RIGHT CLICK");
       break;
 
-    case TouchGestureType::EDGE_SWIPE_TO_POMODORO:
-    case TouchGestureType::EDGE_SWIPE_TO_MACRO:
-    case TouchGestureType::SUBMODE_SWIPE_NEXT:
-    case TouchGestureType::SUBMODE_SWIPE_PREV:
-      g_highlightResetAtMs = 0;
-      g_pageIndicatorUntilMs = 0;
-      renderCurrentMode();
+    case TouchGestureType::TIMER_ADJUST:
+      if (g_timer.adjust(evt.dy)) renderTimerScreen();
       break;
 
-    case TouchGestureType::POMODORO_TAP:
-      if (evt.x >= 124 && evt.x <= 236 && evt.y >= 244 && evt.y <= 290) {
-        // RESET button tapped
-        g_pomoRunning = false;
-        g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
-        g_pomoRemainingSec = g_pomoTotalSec;
-      } else {
-        // Toggle start/pause
-        g_pomoRunning = !g_pomoRunning;
-        g_pomoLastTickMs = millis();
-      }
-      g_display.renderPomodoroMode(cfg, g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
+    case TouchGestureType::TIMER_TAP:
+      g_timer.tap(millis());
+      renderTimerScreen();
+      break;
+
+    case TouchGestureType::TIMER_RESET:
+      g_timer.reset();
+      renderTimerScreen();
       break;
 
     case TouchGestureType::NONE:
     default:
       break;
+  }
+
+  // Countdown: bring the timer forward when it finishes, otherwise redraw once per second
+  if (g_timer.update(millis())) {
+    g_highlightResetAtMs = 0;
+    g_pageIndicatorUntilMs = 0;
+    g_touch.setMode(ControllerInputMode::TIMER_MODE);
+    renderTimerScreen();
+  } else if (g_touch.getMode() == ControllerInputMode::TIMER_MODE &&
+             g_timer.state() == TimerState::RUNNING &&
+             (g_timer.remainingMs(millis()) + 999) / 1000 != g_timerShownSecond) {
+    renderTimerScreen();
   }
 
   // 4. Clear visual press highlight in Macro Mode without blocking
@@ -454,24 +443,6 @@ void loop() {
     g_pageIndicatorUntilMs = 0;
     if (g_touch.getMode() == ControllerInputMode::MACRO_MODE) {
       g_display.render(g_config.getCurrent(), &g_images, -1, false);
-    }
-  }
-
-  // 6. Pomodoro 1-second timer tick (non-blocking)
-  if (g_pomoRunning && (millis() - g_pomoLastTickMs) >= 1000UL) {
-    g_pomoLastTickMs += 1000UL;
-    if (g_pomoRemainingSec > 0) {
-      g_pomoRemainingSec--;
-    }
-    if (g_pomoRemainingSec == 0) {
-      g_pomoIsBreak = !g_pomoIsBreak;
-      g_pomoTotalSec = g_pomoIsBreak ? getPomodoroBreakSec() : getPomodoroFocusSec();
-      g_pomoRemainingSec = g_pomoTotalSec;
-      g_pomoRunning = false;
-    }
-    if (g_touch.getMode() == ControllerInputMode::POMODORO_MODE) {
-      g_display.renderPomodoroMode(
-          g_config.getCurrent(), g_pomoRemainingSec, g_pomoTotalSec, g_pomoRunning, g_pomoIsBreak);
     }
   }
 }

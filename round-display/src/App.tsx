@@ -36,6 +36,7 @@ import { UpdateManager, ReleaseInfo } from './modules/UpdateManager';
 import { CircularDisplayPreview } from './components/CircularDisplayPreview';
 import { ButtonSlotInspector } from './components/ButtonSlotInspector';
 import { DevicePanel } from './components/DevicePanel';
+import { CalendarSettingsCard } from './components/CalendarSettingsCard';
 import { MacroEditorPanel } from './components/MacroEditorPanel';
 import { ProfilePanel } from './components/ProfilePanel';
 import { PresetPanel } from './components/PresetPanel';
@@ -968,6 +969,13 @@ export function App() {
                     />
                   </div>
                 </div>
+                <CalendarSettingsCard
+                  connectionState={deviceSnapshot.connectionState}
+                  isFlashing={deviceSnapshot.isFlashing}
+                  onSyncCalendarImage={async (dataUrl) =>
+                    deviceManager.syncCalendarDashboardImage(dataUrl)
+                  }
+                />
               </div>
             )}
 
@@ -1073,32 +1081,6 @@ export function App() {
                 onDisconnectWifiOnDevice={async (clearSaved) =>
                   deviceManager.disconnectWifiOnDevice(clearSaved)
                 }
-                onSyncCalendarImage={async (dataUrl) =>
-                  deviceManager.syncCalendarDashboardImage(dataUrl)
-                }
-                pomodoroFocusMin={config.preferences?.pomodoroFocusMin ?? 25}
-                pomodoroBreakMin={config.preferences?.pomodoroBreakMin ?? 5}
-                onUpdatePomodoroDurations={async (focusMin, breakMin) => {
-                  const nextConfig: AppConfig = {
-                    ...config,
-                    preferences: {
-                      ...config.preferences,
-                      pomodoroFocusMin: focusMin,
-                      pomodoroBreakMin: breakMin,
-                    },
-                  };
-                  mutateConfig(nextConfig);
-                  if (deviceSnapshot.connectionState === ConnectionState.CONNECTED) {
-                    const res = await deviceManager.syncProfileImagesAndConfig(nextConfig);
-                    if (res.ok) {
-                      showToast('ok', `뽀모도로 설정(${focusMin}분 / ${breakMin}분)을 기기에 적용했습니다.`);
-                    } else if (res.error) {
-                      showToast('err', res.error);
-                    }
-                  } else {
-                    showToast('ok', `뽀모도로 설정(${focusMin}분 / ${breakMin}분)을 PC에 저장했습니다.`);
-                  }
-                }}
                 onDisconnect={async () => {
                   await deviceManager.disconnect();
                   showToast('ok', 'USB 연결을 해제했습니다.');

@@ -42,6 +42,9 @@ void TouchManager::setMode(ControllerInputMode mode) {
   _isDragging = false;
   _pendingTapCount = 0;
   _pendingTapsInCenter = false;
+  // A finger already down when the mode is forced must not count as a tap
+  _timerHoldFired = true;
+  _timerDragVertical = false;
 }
 
 TouchPoint TouchManager::readCst816s() {
@@ -142,6 +145,10 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
   TouchPoint pt = readCst816s();
   unsigned long now = millis();
 
+  if (_mode == ControllerInputMode::TIMER_MODE) {
+    return pollTimerTouch(pt, now);
+  }
+
   if (pt.touched) {
     if (!_isTouching) {
       // Touch down start (NEVER triggers a macro on down to prevent swipe false-triggers)
@@ -173,15 +180,7 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
           evt.y = pt.y;
           return evt;
         }
-      } else if (_mode == ControllerInputMode::POMODORO_MODE) {
-        _pendingTapCount = 0;
-        _pendingTapsInCenter = false;
-        evt.type = TouchGestureType::POMODORO_TAP;
-        evt.currentMode = _mode;
-        evt.x = _downX;
-        evt.y = _downY;
-        return evt;
-      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
+      } else {
         _lastX = pt.x;
         _lastY = pt.y;
       }
@@ -197,59 +196,52 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
     const int16_t totalDy = _lastY - _downY;
     const float totalMove = hypotf(static_cast<float>(totalDx), static_cast<float>(totalDy));
 
-    // 1. Swipe detection in MACRO_MODE / POMODORO_MODE / CALENDAR_MODE (strictly separated from taps)
-    if ((_mode == ControllerInputMode::MACRO_MODE ||
-         _mode == ControllerInputMode::POMODORO_MODE ||
-         _mode == ControllerInputMode::CALENDAR_MODE) &&
-        _isDragging) {
+    // 1. Swipe detection in MACRO_MODE / CALENDAR_MODE (strictly separated from taps)
+    if ((_mode == ControllerInputMode::MACRO_MODE || _mode == ControllerInputMode::CALENDAR_MODE) && _isDragging) {
       _isDragging = false;
       const float absDx = fabsf(static_cast<float>(totalDx));
       const float absDy = fabsf(static_cast<float>(totalDy));
 
-      // Vertical edge swipe: Top-down (downY <= 130, dy > 0) or Bottom-up (downY >= 250, dy < 0)
+      // Vertical swipe: MACRO_MODE -> TIMER_MODE, CALENDAR_MODE (top/bottom edge) -> MACRO_MODE
       if (absDy >= SWIPE_MIN_DIST_PX &&
           absDy > absDx * SWIPE_AXIS_RATIO &&
           duration <= SWIPE_MAX_DURATION_MS) {
-        const bool isTopPullDown = (_downY <= 130 && totalDy > 0);
-        const bool isBottomPullUp = (_downY >= 250 && totalDy < 0);
+        if (_mode == ControllerInputMode::MACRO_MODE) {
+          _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
+          _pendingTapCount = 0;
+          _pendingTapsInCenter = false;
+          _mode = ControllerInputMode::TIMER_MODE;
+          evt.type = TouchGestureType::MODE_TOGGLED;
+          evt.currentMode = _mode;
+          return evt;
+        }
+        const bool isTopPullDown = (_downY <= 70 && totalDy > 0);
+        const bool isBottomPullUp = (_downY >= 290 && totalDy < 0);
         if (isTopPullDown || isBottomPullUp) {
           _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
           _pendingTapCount = 0;
           _pendingTapsInCenter = false;
-          if (_mode == ControllerInputMode::MACRO_MODE) {
-            _mode = ControllerInputMode::POMODORO_MODE;
-            evt.type = TouchGestureType::EDGE_SWIPE_TO_POMODORO;
-          } else {
-            _mode = ControllerInputMode::MACRO_MODE;
-            evt.type = TouchGestureType::EDGE_SWIPE_TO_MACRO;
-          }
+          _mode = ControllerInputMode::MACRO_MODE;
+          evt.type = TouchGestureType::MODE_TOGGLED;
           evt.currentMode = _mode;
-          evt.dx = totalDx;
-          evt.dy = totalDy;
           return evt;
         }
       }
-
-      // Horizontal swipe: Page switch in MACRO_MODE, or Pomodoro <-> Calendar in utility modes
       if (absDx >= SWIPE_MIN_DIST_PX &&
           absDx > absDy * SWIPE_AXIS_RATIO &&
           duration <= SWIPE_MAX_DURATION_MS) {
         _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
         _pendingTapCount = 0;
         _pendingTapsInCenter = false;
-        if (_mode == ControllerInputMode::MACRO_MODE) {
-          evt.type = (totalDx < 0)
-              ? TouchGestureType::PAGE_SWIPE_NEXT
-              : TouchGestureType::PAGE_SWIPE_PREV;
-        } else {
-          _mode = (_mode == ControllerInputMode::POMODORO_MODE)
-              ? ControllerInputMode::CALENDAR_MODE
-              : ControllerInputMode::POMODORO_MODE;
-          evt.type = (totalDx < 0)
-              ? TouchGestureType::SUBMODE_SWIPE_NEXT
-              : TouchGestureType::SUBMODE_SWIPE_PREV;
+        if (_mode == ControllerInputMode::CALENDAR_MODE) {
+          _mode = ControllerInputMode::TIMER_MODE;
+          evt.type = TouchGestureType::MODE_TOGGLED;
           evt.currentMode = _mode;
+          return evt;
         }
+        evt.type = (totalDx < 0)
+            ? TouchGestureType::PAGE_SWIPE_NEXT
+            : TouchGestureType::PAGE_SWIPE_PREV;
         evt.dx = totalDx;
         evt.dy = totalDy;
         return evt;
@@ -281,7 +273,7 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
             evt.y = _downY;
             return evt;
           }
-        } else if (config.layout != "CUSTOM_ZONES" && !inCenter) {
+        } else if (!inCenter) {
           // Outer ring button press in radial Macro Mode
           int slot = hitTest(_downX, _downY, config.layout);
           if (slot >= 1 && (now - _lastTriggerMs) >= TOUCH_DEBOUNCE_MS) {
@@ -299,15 +291,7 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
         // Empty space (no macro configured) or center: 3-tap switches to Mouse Mode
         if (_pendingTapCount > 0 && _pendingTapsInCenter && (now - _lastTapUpMs) <= MULTI_TAP_WINDOW_MS) {
           _pendingTapCount++;
-        } else if (_mode == ControllerInputMode::POMODORO_MODE) {
-        _pendingTapCount = 0;
-        _pendingTapsInCenter = false;
-        evt.type = TouchGestureType::POMODORO_TAP;
-        evt.currentMode = _mode;
-        evt.x = _downX;
-        evt.y = _downY;
-        return evt;
-      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
+        } else {
           _pendingTapCount = 1;
           _pendingTapsInCenter = true;
         }
@@ -325,15 +309,7 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
           evt.y = _downY;
           return evt;
         }
-      } else if (_mode == ControllerInputMode::POMODORO_MODE) {
-        _pendingTapCount = 0;
-        _pendingTapsInCenter = false;
-        evt.type = TouchGestureType::POMODORO_TAP;
-        evt.currentMode = _mode;
-        evt.x = _downX;
-        evt.y = _downY;
-        return evt;
-      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
+      } else {
         // MOUSE_MODE short tap: buffer within MULTI_TAP_WINDOW_MS to distinguish 1x, 2x, 3x(center)
         const float distFromPrevTap = hypotf(static_cast<float>(_downX - _lastTapX), static_cast<float>(_downY - _lastTapY));
         if (_pendingTapCount > 0 &&
@@ -341,15 +317,7 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
             distFromPrevTap <= MULTI_TAP_MAX_DIST_PX) {
           _pendingTapCount++;
           _pendingTapsInCenter = _pendingTapsInCenter && inCenter;
-        } else if (_mode == ControllerInputMode::POMODORO_MODE) {
-        _pendingTapCount = 0;
-        _pendingTapsInCenter = false;
-        evt.type = TouchGestureType::POMODORO_TAP;
-        evt.currentMode = _mode;
-        evt.x = _downX;
-        evt.y = _downY;
-        return evt;
-      } else if (_mode == ControllerInputMode::MOUSE_MODE) {
+        } else {
           _pendingTapCount = 1;
           _pendingTapsInCenter = inCenter;
         }
@@ -393,5 +361,73 @@ TouchInteractionEvent TouchManager::pollInteraction(const FirmwareDeviceConfig& 
     }
   }
 
+  return evt;
+}
+
+TouchInteractionEvent TouchManager::pollTimerTouch(const TouchPoint& pt, unsigned long now) {
+  constexpr int16_t STEP_PX = 24;  // drag distance per minute
+  constexpr unsigned long LONG_PRESS_MS = 800;
+
+  TouchInteractionEvent evt;
+  evt.currentMode = _mode;
+
+  if (pt.touched) {
+    if (!_isTouching) {
+      _isTouching = true;
+      _isDragging = false;
+      _timerDragVertical = false;
+      _timerHoldFired = false;
+      _downX = _lastX = pt.x;
+      _downY = _lastY = _timerStepY = pt.y;
+      _downAtMs = now;
+      return evt;
+    }
+    _lastX = pt.x;
+    _lastY = pt.y;
+    if (!_isDragging && hypotf(static_cast<float>(pt.x - _downX), static_cast<float>(pt.y - _downY)) > DRAG_THRESHOLD_PX) {
+      _isDragging = true;
+      _timerDragVertical = abs(pt.y - _downY) >= abs(pt.x - _downX);
+    }
+    if (_isDragging && _timerDragVertical) {
+      const bool isEdgeSwipeCandidate = (_downY <= 70) || (_downY >= 290);
+      if (!isEdgeSwipeCandidate) {
+        const int steps = (_timerStepY - pt.y) / STEP_PX;
+        if (steps != 0) {
+          _timerStepY -= steps * STEP_PX;
+          evt.type = TouchGestureType::TIMER_ADJUST;
+          evt.dy = steps;
+        }
+      }
+    } else if (!_isDragging && !_timerHoldFired && now - _downAtMs >= LONG_PRESS_MS) {
+      _timerHoldFired = true;
+      evt.type = TouchGestureType::TIMER_RESET;
+    }
+    return evt;
+  }
+
+  if (!_isTouching) return evt;
+  _isTouching = false;
+
+  if (_isDragging) {
+    _isDragging = false;
+    const int16_t totalDy = _lastY - _downY;
+    const bool isTopPullDown = (_downY <= 70 && totalDy >= SWIPE_MIN_DIST_PX);
+    const bool isBottomPullUp = (_downY >= 290 && -totalDy >= SWIPE_MIN_DIST_PX);
+    if (_timerDragVertical && (isTopPullDown || isBottomPullUp)) {
+      // Top-down or bottom-up edge swipe returns to MACRO_MODE
+      _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
+      _mode = ControllerInputMode::MACRO_MODE;
+      evt.type = TouchGestureType::MODE_TOGGLED;
+      evt.currentMode = _mode;
+    } else if (!_timerDragVertical && abs(_lastX - _downX) >= SWIPE_MIN_DIST_PX) {
+      // Horizontal swipe switches between TIMER_MODE and CALENDAR_MODE
+      _swipeCooldownUntilMs = now + SWIPE_COOLDOWN_MS;
+      _mode = ControllerInputMode::CALENDAR_MODE;
+      evt.type = TouchGestureType::MODE_TOGGLED;
+      evt.currentMode = _mode;
+    }
+  } else if (!_timerHoldFired && now >= _swipeCooldownUntilMs) {
+    evt.type = TouchGestureType::TIMER_TAP;
+  }
   return evt;
 }

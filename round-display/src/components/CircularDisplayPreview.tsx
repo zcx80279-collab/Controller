@@ -1,4 +1,6 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useSyncExternalStore, useMemo, useRef, useState } from 'react';
+import { TimerFace, TimerImagePicker } from './TimerFace';
+import { timerStore } from '../shared/timer';
 import { motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, MousePointer2, Move, Plus, Pointer, Trash2, X } from 'lucide-react';
 import {
@@ -47,7 +49,7 @@ interface CircularDisplayPreviewProps {
   onDeleteCustomZone?: (slotIndex: number) => void;
 }
 
-type ControllerDisplayMode = 'MACRO' | 'MOUSE';
+type ControllerDisplayMode = 'MACRO' | 'MOUSE' | 'TIMER';
 type MouseActionKind = 'IDLE' | 'MOVE' | 'LEFT_CLICK' | 'RIGHT_CLICK' | 'MODE_ENTER';
 
 interface MouseActionFeedback {
@@ -134,6 +136,7 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
   onDeleteCustomZone,
 }) => {
   const uid = useId().replace(/:/g, '');
+  const timerStatus = useSyncExternalStore(timerStore.subscribe, timerStore.getSnapshot).status;
   const [hoverCoords, setHoverCoords] = useState<{ x: number; y: number; slot: number | null } | null>(null);
   const [pressedSlot, setPressedSlot] = useState<number | null>(null);
   const [iconOverrides, setIconOverrides] = useState<Record<string, CircularButtonIconId>>(() =>
@@ -151,6 +154,11 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
 
   // Touchpad Mouse Mode state
   const [displayMode, setDisplayMode] = useState<ControllerDisplayMode>('MACRO');
+
+  // Bring the timer forward when it finishes while another mode is showing.
+  useEffect(() => {
+    if (timerStatus === 'DONE') setDisplayMode('TIMER');
+  }, [timerStatus]);
   const [centerTapProgress, setCenterTapProgress] = useState<number>(0);
   const [virtualCursor, setVirtualCursor] = useState<{ x: number; y: number }>({ x: CENTER_X, y: CENTER_Y });
   const [cursorTrail, setCursorTrail] = useState<Array<{ x: number; y: number }>>([]);
@@ -380,10 +388,13 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
     const duration = now - pState.downAtMs;
     const totalMove = Math.hypot(x - pState.downX, y - pState.downY);
 
-    // 1. Check horizontal slot swipe in MACRO mode
+    // 1. Check horizontal slot swipe in MACRO mode (vertical swipe opens the timer)
     if (displayMode === 'MACRO' && pState.isDragging) {
       const clientDx = e.clientX - pState.downClientX;
       const clientDy = e.clientY - pState.downClientY;
+      if (Math.abs(clientDy) > 40 && Math.abs(clientDy) > Math.abs(clientDx) && duration < 600) {
+        setDisplayMode('TIMER');
+      }
       if (Math.abs(clientDx) > 40 && Math.abs(clientDx) > Math.abs(clientDy) && duration < 600) {
         if (clientDx < 0) {
           onCycleMacroSlot('NEXT');
@@ -658,6 +669,14 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
               </>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setDisplayMode(displayMode === 'TIMER' ? 'MACRO' : 'TIMER')}
+            title="타이머 모드 (원형 화면을 위아래로 밀어도 열립니다)"
+            className="shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded font-mono text-[11px] font-semibold bg-slate-200 text-slate-700 hover:bg-slate-300 border border-slate-300 cursor-pointer"
+          >
+            {displayMode === 'TIMER' ? '타이머 닫기' : '타이머'}
+          </button>
         </div>
         <div className="flex items-center gap-3 shrink-0">
           <span className="font-mono tabular-nums whitespace-nowrap">
@@ -840,6 +859,7 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
               : `360x360 원형 화면 미리보기 - ${profile.name} (슬롯 ${activeMacroSlotIndex})`
           }
         >
+          {displayMode === 'TIMER' && <TimerFace onExit={() => setDisplayMode('MACRO')} />}
           {/* Circular dial backdrop with dark indigo-purple gradient and star/sparkle decorations */}
           <svg
             width={DISPLAY_WIDTH}
@@ -1507,6 +1527,8 @@ export const CircularDisplayPreview: React.FC<CircularDisplayPreviewProps> = ({
       )}
 
       {/* Coordinate telemetry & quick test trigger */}
+      {displayMode === 'TIMER' && <TimerImagePicker />}
+
       <div className="w-full mt-3 pt-3 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
         <div className="font-mono tabular-nums text-slate-500">
           {hoverCoords ? (
