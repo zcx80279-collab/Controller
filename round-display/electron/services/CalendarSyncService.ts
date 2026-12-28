@@ -71,18 +71,48 @@ export class CalendarSyncService {
   public async fetchEvents(
     rawUrl: string
   ): Promise<{ ok: boolean; events?: CalendarEventItem[]; error?: string }> {
-    const normalized = rawUrl.trim().replace(/^webcal:\/\//i, 'https://');
+    const cleaned = rawUrl.trim().replace(/^["']|["']$/g, '');
+    const normalized = cleaned.replace(/^webcal:\/\//i, 'https://');
     if (!normalized || !/^https?:\/\//i.test(normalized)) {
       return { ok: false, error: '유효한 http(s):// 또는 webcal:// iCal(.ics) 주소를 입력해 주세요.' };
+    }
+
+    if (/calendar\.google\.com\/calendar\/(u\/\d+\/)?r\b/i.test(normalized)) {
+      return {
+        ok: false,
+        error:
+          '웹 페이지 주소가 아닌 Google 캘린더 설정 → 캘린더 통합의 "iCal 형식의 비공개 주소(.ics)"를 입력해 주세요.',
+      };
     }
 
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
-      const res = await fetch(normalized, { signal: controller.signal });
+      const res = await fetch(normalized, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'RoundMacroController/2.2',
+          Accept: 'text/calendar, text/plain, */*',
+        },
+      });
       clearTimeout(timer);
 
       if (!res.ok) {
+        if (res.status === 404) {
+          if (/\/public\/basic\.ics/i.test(normalized)) {
+            return {
+              ok: false,
+              error:
+                'HTTP 404: 공개 주소(/public/basic.ics)는 캘린더가 "공개"로 설정된 경우에만 열립니다. Google 캘린더 설정 → 캘린더 통합에서 "iCal 형식의 비공개 주소(private-.../basic.ics)"를 복사해 주세요.',
+            };
+          }
+          return {
+            ok: false,
+            error:
+              'HTTP 404: 해당 주소에서 캘린더(.ics)를 찾을 수 없습니다. 주소가 잘리거나 "iCal 형식의 비공개 주소"가 재설정되지 않았는지 확인해 주세요.',
+          };
+        }
         return { ok: false, error: `캘린더 다운로드 실패 (HTTP ${res.status})` };
       }
 
