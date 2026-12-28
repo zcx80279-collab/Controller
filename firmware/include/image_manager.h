@@ -4,7 +4,7 @@
 #include <FS.h>
 #include <LittleFS.h>
 
-#define RMC_IMAGE_MAX_PAGES 3
+#define RMC_IMAGE_MAX_PAGES 4
 #define RMC_IMAGE_BYTES     (360 * 360 * 2) // 259,200 bytes RGB565
 
 class ImageManager {
@@ -27,8 +27,8 @@ public:
   static uint32_t crc32Update(uint32_t crc, const uint8_t* data, size_t len);
 
 private:
-  uint16_t* _pageBuffers[RMC_IMAGE_MAX_PAGES] = { nullptr, nullptr, nullptr };
-  bool _hasImage[RMC_IMAGE_MAX_PAGES] = { false, false, false };
+  uint16_t* _pageBuffers[RMC_IMAGE_MAX_PAGES] = { nullptr, nullptr, nullptr, nullptr };
+  bool _hasImage[RMC_IMAGE_MAX_PAGES] = { false, false, false, false };
   String _imageIds[RMC_IMAGE_MAX_PAGES];
 
   // Active upload state

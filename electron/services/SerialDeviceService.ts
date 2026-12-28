@@ -8,6 +8,8 @@ import {
   ProtocolCommand,
   ProtocolMessage,
   UsbPortCandidate,
+  WifiApCandidate,
+  WifiDeviceStatus,
 } from '../../src/shared/types';
 import {
   buildProtocolMessage,
@@ -329,6 +331,53 @@ export class SerialDeviceService {
     try {
       await this.sendRequest(ProtocolCommand.IMAGE_CLEAR, { pageIndex }, 4000);
       return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  public async wifiScan(): Promise<{ ok: boolean; networks?: WifiApCandidate[]; error?: string }> {
+    try {
+      const msg = await this.sendRequest(ProtocolCommand.WIFI_SCAN, undefined, 10000);
+      const networks = (msg.data as { networks?: WifiApCandidate[] })?.networks ?? [];
+      return { ok: true, networks };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  public async wifiGetStatus(): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    try {
+      const msg = await this.sendRequest(ProtocolCommand.WIFI_GET_STATUS, undefined, 3000);
+      return { ok: true, wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  public async wifiSetConfig(payload: {
+    ssid: string;
+    password: string;
+    autoConnect: boolean;
+  }): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    try {
+      const msg = await this.sendRequest(ProtocolCommand.WIFI_SET_CONFIG, payload, 12000);
+      return { ok: true, wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  public async wifiDisconnect(
+    clearSaved = false
+  ): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    try {
+      const msg = await this.sendRequest(
+        ProtocolCommand.WIFI_DISCONNECT,
+        { clear: clearSaved },
+        4000
+      );
+      return { ok: true, wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }

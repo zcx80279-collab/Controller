@@ -1055,6 +1055,50 @@ export function App() {
                   if (!res.ok && res.error) showToast('err', res.error);
                   else if (res.ok) showToast('ok', '실제 USB 기기에 연결했습니다.');
                 }}
+                onConnectWifi={async (host, port) => {
+                  const res = await deviceManager.connectWifi(host, port);
+                  if (!res.ok && res.error) showToast('err', res.error);
+                  else if (res.ok) showToast('ok', `Wi-Fi 기기(${host})에 연결했습니다.`);
+                }}
+                onDiscoverWifi={async () => {
+                  await deviceManager.discoverWifiDevices();
+                }}
+                onScanWifiNetworks={async () => deviceManager.scanWifiNetworks()}
+                onRefreshWifiStatus={async () => {
+                  await deviceManager.refreshWifiStatus();
+                }}
+                onSaveWifiConfig={async (ssid, password, autoConnect) =>
+                  deviceManager.saveWifiConfig(ssid, password, autoConnect)
+                }
+                onDisconnectWifiOnDevice={async (clearSaved) =>
+                  deviceManager.disconnectWifiOnDevice(clearSaved)
+                }
+                onSyncCalendarImage={async (dataUrl) =>
+                  deviceManager.syncCalendarDashboardImage(dataUrl)
+                }
+                pomodoroFocusMin={config.preferences?.pomodoroFocusMin ?? 25}
+                pomodoroBreakMin={config.preferences?.pomodoroBreakMin ?? 5}
+                onUpdatePomodoroDurations={async (focusMin, breakMin) => {
+                  const nextConfig: AppConfig = {
+                    ...config,
+                    preferences: {
+                      ...config.preferences,
+                      pomodoroFocusMin: focusMin,
+                      pomodoroBreakMin: breakMin,
+                    },
+                  };
+                  mutateConfig(nextConfig);
+                  if (deviceSnapshot.connectionState === ConnectionState.CONNECTED) {
+                    const res = await deviceManager.syncProfileImagesAndConfig(nextConfig);
+                    if (res.ok) {
+                      showToast('ok', `뽀모도로 설정(${focusMin}분 / ${breakMin}분)을 기기에 적용했습니다.`);
+                    } else if (res.error) {
+                      showToast('err', res.error);
+                    }
+                  } else {
+                    showToast('ok', `뽀모도로 설정(${focusMin}분 / ${breakMin}분)을 PC에 저장했습니다.`);
+                  }
+                }}
                 onDisconnect={async () => {
                   await deviceManager.disconnect();
                   showToast('ok', 'USB 연결을 해제했습니다.');

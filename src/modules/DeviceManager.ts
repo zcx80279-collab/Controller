@@ -4,12 +4,17 @@ import {
   DeviceCompactConfig,
   DeviceInfo,
   DeviceStatus,
+  DeviceTransportKind,
   ImageUploadProgressEvent,
+  LayoutPreset,
   LogLevel,
   PageImageUploadPayload,
   ProtocolCommand,
   ProtocolMessage,
   UsbPortCandidate,
+  WifiApCandidate,
+  WifiDeviceStatus,
+  WifiHostCandidate,
 } from '../shared/types';
 import {
   buildProtocolMessage,
@@ -43,8 +48,13 @@ interface NavigatorWithSerial extends Navigator {
 export interface DeviceSnapshot {
   connectionState: ConnectionState;
   runtimeTransport: 'ELECTRON_IPC' | 'WEB_SERIAL' | 'UNAVAILABLE';
+  activeTransport: DeviceTransportKind | null;
   ports: UsbPortCandidate[];
   selectedPortPath: string | null;
+  wifiEndpoint: { host: string; port: number } | null;
+  wifiStatus: WifiDeviceStatus | null;
+  wifiNetworks: WifiApCandidate[];
+  discoveredWifiHosts: WifiHostCandidate[];
   deviceInfo: DeviceInfo | null;
   deviceStatus: DeviceStatus | null;
   autoReconnect: boolean;
@@ -62,8 +72,13 @@ type PendingRequest = {
 
 export class DeviceManager {
   private connectionState: ConnectionState = ConnectionState.DISCONNECTED;
+  private activeTransport: DeviceTransportKind | null = null;
   private ports: UsbPortCandidate[] = [];
   private selectedPortPath: string | null = null;
+  private wifiEndpoint: { host: string; port: number } | null = null;
+  private wifiStatus: WifiDeviceStatus | null = null;
+  private wifiNetworks: WifiApCandidate[] = [];
+  private discoveredWifiHosts: WifiHostCandidate[] = [];
   private deviceInfo: DeviceInfo | null = null;
   private deviceStatus: DeviceStatus | null = null;
   private autoReconnect = true;
@@ -98,8 +113,13 @@ export class DeviceManager {
     return {
       connectionState: this.connectionState,
       runtimeTransport: this.getRuntimeTransport(),
+      activeTransport: this.activeTransport,
       ports: this.ports,
       selectedPortPath: this.selectedPortPath,
+      wifiEndpoint: this.wifiEndpoint,
+      wifiStatus: this.wifiStatus,
+      wifiNetworks: this.wifiNetworks,
+      discoveredWifiHosts: this.discoveredWifiHosts,
       deviceInfo: this.deviceInfo,
       deviceStatus: this.deviceStatus,
       autoReconnect: this.autoReconnect,
@@ -324,6 +344,8 @@ export class DeviceManager {
       }
 
       this.selectedPortPath = targetPort;
+      this.activeTransport = 'USB';
+      this.wifiEndpoint = null;
       this.deviceInfo = res.info;
       this.connectionState = ConnectionState.CONNECTED;
       this.diagnostics.recordCommResult({
@@ -339,6 +361,7 @@ export class DeviceManager {
         `실제 기기 연결 성공: ${res.info.deviceName} [${targetPort}]`
       );
       await this.refreshStatus();
+      void this.refreshWifiStatus();
       this.emit();
       return { ok: true };
     }
@@ -399,10 +422,213 @@ export class DeviceManager {
       await this.closeWebSerialQuietly();
     }
     this.connectionState = ConnectionState.DISCONNECTED;
+    this.activeTransport = null;
     this.deviceInfo = null;
     this.deviceStatus = null;
-    this.diagnostics.log(LogLevel.INFO, 'DeviceManager', 'USB 기기 연결을 해제했습니다.');
+    this.wifiStatus = null;
+    this.diagnostics.log(LogLevel.INFO, 'DeviceManager', '기기 연결을 해제했습니다.');
     this.emit();
+  }
+
+  public async discoverWifiDevices(): Promise<WifiHostCandidate[]> {
+    if (!window.roundMacroAPI) {
+      return [];
+    }
+    try {
+      const list = await window.roundMacroAPI.device.discoverWifiDevices();
+      this.discoveredWifiHosts = list;
+      this.diagnostics.log(
+        LogLevel.INFO,
+        'DeviceManager',
+        `Wi-Fi 기기 탐색 완료: ${list.length}개 발견`
+      );
+      this.emit();
+      return list;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.diagnostics.log(LogLevel.WARN, 'DeviceManager', 'Wi-Fi 기기 탐색 실패', msg);
+      return [];
+    }
+  }
+
+  public async connectWifi(
+    host: string,
+    port = 36360
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.isFlashing) {
+      return { ok: false, error: '펌웨어 설치 진행 중에는 Wi-Fi 연결을 시작할 수 없습니다.' };
+    }
+    if (!window.roundMacroAPI) {
+      const error = 'Wi-Fi TCP 연결은 Windows Electron 앱 환경에서만 지원됩니다.';
+      this.lastError = error;
+      this.emit();
+      return { ok: false, error };
+    }
+
+    this.stopReconnectLoop();
+    this.lastError = null;
+    this.connectionState = ConnectionState.CONNECTING;
+    this.emit();
+
+    const start = performance.now();
+    const res = await window.roundMacroAPI.device.connectWifi(host, port);
+    const latencyMs = Math.round(performance.now() - start);
+    if (!res.ok || !res.info) {
+      this.connectionState = ConnectionState.ERROR;
+      this.lastError = res.error ?? 'Wi-Fi 기기 연결(HELLO/GET_INFO)에 실패했습니다.';
+      this.diagnostics.recordCommResult({
+        command: ProtocolCommand.HELLO,
+        requestId: 'wifi-connect',
+        success: false,
+        latencyMs,
+        summary: this.lastError,
+      });
+      this.emit();
+      return { ok: false, error: this.lastError };
+    }
+
+    this.activeTransport = 'WIFI';
+    this.wifiEndpoint = { host: host.trim(), port };
+    this.deviceInfo = res.info;
+    this.connectionState = ConnectionState.CONNECTED;
+    this.diagnostics.recordCommResult({
+      command: ProtocolCommand.GET_INFO,
+      requestId: 'wifi-connect',
+      success: true,
+      latencyMs,
+      summary: `${res.info.deviceName} (${host}:${port}) Wi-Fi 연결 완료`,
+    });
+    this.diagnostics.log(
+      LogLevel.INFO,
+      'DeviceManager',
+      `Wi-Fi 기기 연결 성공: ${res.info.deviceName} [${host}:${port}]`
+    );
+    await this.refreshStatus();
+    void this.refreshWifiStatus();
+    this.emit();
+    return { ok: true };
+  }
+
+  public async scanWifiNetworks(): Promise<{ ok: boolean; networks?: WifiApCandidate[]; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '기기가 연결되어 있지 않습니다.' };
+    }
+    const res = window.roundMacroAPI
+      ? await window.roundMacroAPI.device.wifiScan()
+      : await this.sendWebSerialRequest(ProtocolCommand.WIFI_SCAN, undefined, 10000)
+          .then((msg) => ({
+            ok: true as const,
+            networks: ((msg.data as { networks?: WifiApCandidate[] })?.networks ?? []),
+          }))
+          .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+
+    if (res.ok && res.networks) {
+      this.wifiNetworks = res.networks;
+      this.emit();
+    }
+    return res;
+  }
+
+  public async refreshWifiStatus(): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '기기가 연결되어 있지 않습니다.' };
+    }
+    const res = window.roundMacroAPI
+      ? await window.roundMacroAPI.device.wifiGetStatus()
+      : await this.sendWebSerialRequest(ProtocolCommand.WIFI_GET_STATUS, undefined, 3000)
+          .then((msg) => ({
+            ok: true as const,
+            wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi,
+          }))
+          .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+
+    if (res.ok && res.wifi) {
+      this.wifiStatus = res.wifi;
+      this.emit();
+    }
+    return res;
+  }
+
+  public async saveWifiConfig(
+    ssid: string,
+    password: string,
+    autoConnect = true
+  ): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '기기가 연결되어 있지 않습니다.' };
+    }
+    const res = window.roundMacroAPI
+      ? await window.roundMacroAPI.device.wifiSetConfig({ ssid, password, autoConnect })
+      : await this.sendWebSerialRequest(ProtocolCommand.WIFI_SET_CONFIG, { ssid, password, autoConnect }, 12000)
+          .then((msg) => ({
+            ok: true as const,
+            wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi,
+          }))
+          .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+
+    if (res.ok && res.wifi) {
+      this.wifiStatus = res.wifi;
+      this.diagnostics.log(
+        LogLevel.INFO,
+        'DeviceManager',
+        `보드 Wi-Fi 설정 적용: SSID=${ssid}, IP=${res.wifi.ip || '연결 중'}`
+      );
+      this.emit();
+    }
+    return res;
+  }
+
+  public async disconnectWifiOnDevice(
+    clearSaved = false
+  ): Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '기기가 연결되어 있지 않습니다.' };
+    }
+    const res = window.roundMacroAPI
+      ? await window.roundMacroAPI.device.wifiDisconnect(clearSaved)
+      : await this.sendWebSerialRequest(ProtocolCommand.WIFI_DISCONNECT, { clear: clearSaved }, 4000)
+          .then((msg) => ({
+            ok: true as const,
+            wifi: (msg.data as { wifi?: WifiDeviceStatus })?.wifi,
+          }))
+          .catch((err) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+
+    if (res.ok && res.wifi) {
+      this.wifiStatus = res.wifi;
+      this.emit();
+    }
+    return res;
+  }
+
+  public async syncCalendarDashboardImage(
+    dataUrl: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.connectionState !== ConnectionState.CONNECTED) {
+      return { ok: false, error: '기기가 연결되어 있지 않습니다.' };
+    }
+    const virtualPage = {
+      slotIndex: 0,
+      pageIndex: 4,
+      name: 'Calendar',
+      layout: LayoutPreset.RADIAL_6_CENTER,
+      backgroundColor: '#111B24',
+      backgroundImage: {
+        imageId: `cal-${Date.now().toString(36)}`,
+        dataUrl,
+      },
+      buttons: [],
+    };
+    const baked = await bakePageToRgb565(virtualPage, '#111B24', LayoutPreset.RADIAL_6_CENTER);
+    if (!baked.hasVisualAsset || !baked.imageId || !baked.rgb565 || baked.chunks.length === 0) {
+      return { ok: false, error: '캘린더 이미지 변환에 실패했습니다.' };
+    }
+    return this.uploadPageImage({
+      pageIndex: 4,
+      imageId: baked.imageId,
+      totalBytes: baked.rgb565.byteLength,
+      crc32: baked.crc32,
+      chunks: baked.chunks,
+    });
   }
 
   public async testConnection(): Promise<{ ok: boolean; latencyMs?: number; error?: string }> {

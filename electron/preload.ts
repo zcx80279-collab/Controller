@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   AppConfig,
+  CalendarSyncConfig,
   DeviceCompactConfig,
   ImageUploadProgressEvent,
   MacroDefinition,
@@ -29,6 +30,9 @@ const api: RoundMacroDesktopAPI = {
   device: {
     listPorts: () => ipcRenderer.invoke('rmc:device:listPorts'),
     connect: (portPath: string) => ipcRenderer.invoke('rmc:device:connect', portPath),
+    connectWifi: (host: string, port?: number) =>
+      ipcRenderer.invoke('rmc:device:connectWifi', host, port),
+    discoverWifiDevices: () => ipcRenderer.invoke('rmc:device:discoverWifi'),
     disconnect: () => ipcRenderer.invoke('rmc:device:disconnect'),
     testConnection: () => ipcRenderer.invoke('rmc:device:testConnection'),
     getInfo: () => ipcRenderer.invoke('rmc:device:getInfo'),
@@ -41,6 +45,12 @@ const api: RoundMacroDesktopAPI = {
       ipcRenderer.invoke('rmc:device:uploadPageImage', payload),
     clearPageImage: (pageIndex: number) =>
       ipcRenderer.invoke('rmc:device:clearPageImage', pageIndex),
+    wifiScan: () => ipcRenderer.invoke('rmc:device:wifiScan'),
+    wifiGetStatus: () => ipcRenderer.invoke('rmc:device:wifiGetStatus'),
+    wifiSetConfig: (payload: { ssid: string; password: string; autoConnect: boolean }) =>
+      ipcRenderer.invoke('rmc:device:wifiSetConfig', payload),
+    wifiDisconnect: (clearSaved?: boolean) =>
+      ipcRenderer.invoke('rmc:device:wifiDisconnect', clearSaved),
     onImageUploadProgress: (callback: (event: ImageUploadProgressEvent) => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
@@ -127,6 +137,12 @@ const api: RoundMacroDesktopAPI = {
   app: {
     setBackgroundTrayEnabled: (enabled: boolean) =>
       ipcRenderer.invoke('rmc:app:setBackgroundTrayEnabled', enabled),
+  },
+  calendar: {
+    getConfig: () => ipcRenderer.invoke('rmc:calendar:getConfig'),
+    saveConfig: (config: CalendarSyncConfig) =>
+      ipcRenderer.invoke('rmc:calendar:saveConfig', config),
+    fetchEvents: (icsUrl: string) => ipcRenderer.invoke('rmc:calendar:fetchEvents', icsUrl),
   },
 };
 

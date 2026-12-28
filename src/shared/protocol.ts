@@ -304,6 +304,8 @@ export function compileDeviceCompactConfig(
     slotTransitionMode: config.preferences?.slotTransitionMode ?? SlotTransitionMode.CIRCULAR,
     testMode: Boolean(config.preferences?.macroTestMode),
     mouseCursorSpeed: config.preferences?.mouseCursorSpeed ?? 2,
+    pomodoroFocusMin: config.preferences?.pomodoroFocusMin ?? 25,
+    pomodoroBreakMin: config.preferences?.pomodoroBreakMin ?? 5,
     buttons: activePage?.buttons ?? [],
     pages,
   };

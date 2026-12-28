@@ -17,9 +17,11 @@
 
 class ProtocolHandler {
 public:
-  using MessageCallback = void (*)(const JsonDocument& doc);
+  using MessageCallback = void (*)(ProtocolHandler& sender, const JsonDocument& doc);
 
   void begin(Stream* serialStream, MessageCallback onMessage);
+  void setStream(Stream* stream);
+  bool hasStream() const { return _stream != nullptr; }
   void poll();
 
   static uint16_t crc16Ccitt(const uint8_t* data, size_t length);

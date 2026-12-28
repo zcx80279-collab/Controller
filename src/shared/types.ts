@@ -109,6 +109,62 @@ export enum ProtocolCommand {
   IMAGE_UPLOAD_CHUNK = 'IMAGE_UPLOAD_CHUNK',
   IMAGE_UPLOAD_END = 'IMAGE_UPLOAD_END',
   IMAGE_CLEAR = 'IMAGE_CLEAR',
+  /** Wi-Fi provisioning & status commands */
+  WIFI_SCAN = 'WIFI_SCAN',
+  WIFI_GET_STATUS = 'WIFI_GET_STATUS',
+  WIFI_SET_CONFIG = 'WIFI_SET_CONFIG',
+  WIFI_DISCONNECT = 'WIFI_DISCONNECT',
+}
+
+export type DeviceTransportKind = 'USB' | 'WIFI';
+
+export interface WifiApCandidate {
+  ssid: string;
+  rssi: number;
+  secure: boolean;
+}
+
+export interface WifiDeviceStatus {
+  supported: boolean;
+  enabled: boolean;
+  connected: boolean;
+  connecting: boolean;
+  ssid: string;
+  savedSsid: string;
+  ip: string;
+  mac: string;
+  rssi: number;
+  hostname: string;
+  port: number;
+  clientConnected: boolean;
+  lastError?: string;
+}
+
+export interface WifiHostCandidate {
+  host: string;
+  port: number;
+  source: 'MDNS' | 'SUBNET_SCAN' | 'SAVED';
+  deviceName?: string;
+  latencyMs?: number;
+}
+
+export interface CalendarEventItem {
+  uid: string;
+  summary: string;
+  startIso: string;
+  endIso?: string;
+  allDay: boolean;
+}
+
+export interface CalendarSyncConfig {
+  icsUrl: string;
+  enabled: boolean;
+  refreshIntervalSec: number;
+  headerLabel?: string;
+  accentColor?: string;
+  backgroundColor?: string;
+  sameDayMode?: 'REMAINING_TIME' | 'D_DAY';
+  showNextEvent?: boolean;
 }
 
 export enum LogLevel {
@@ -269,6 +325,10 @@ export interface AppConfig {
     mouseCursorSpeed: number;
     /** Keep lightweight Windows system tray running when window is closed so PC_AGENT/LAUNCH_APP macros keep working */
     backgroundTrayEnabled?: boolean;
+    /** Configurable Pomodoro focus duration in minutes (1..180, default 25) */
+    pomodoroFocusMin?: number;
+    /** Configurable Pomodoro break duration in minutes (1..60, default 5) */
+    pomodoroBreakMin?: number;
   };
   lastModifiedAt: string;
   lastAppliedToDeviceAt: string | null;
@@ -315,6 +375,8 @@ export interface DeviceCompactConfig {
   slotTransitionMode?: SlotTransitionMode;
   testMode?: boolean;
   mouseCursorSpeed?: number;
+  pomodoroFocusMin?: number;
+  pomodoroBreakMin?: number;
   /** Active page buttons (maintained for backward compatibility) */
   buttons: DeviceCompactButton[];
   /** Full multi-page configuration (1..3) for standalone swipe & execution on ESP32-S3 */
@@ -518,6 +580,8 @@ export interface RoundMacroDesktopAPI {
   device: {
     listPorts: () => Promise<UsbPortCandidate[]>;
     connect: (portPath: string) => Promise<{ ok: boolean; info?: DeviceInfo; error?: string }>;
+    connectWifi: (host: string, port?: number) => Promise<{ ok: boolean; info?: DeviceInfo; error?: string }>;
+    discoverWifiDevices: () => Promise<WifiHostCandidate[]>;
     disconnect: () => Promise<{ ok: boolean }>;
     testConnection: () => Promise<{ ok: boolean; latencyMs?: number; error?: string }>;
     getInfo: () => Promise<{ ok: boolean; info?: DeviceInfo; error?: string }>;
@@ -527,11 +591,26 @@ export interface RoundMacroDesktopAPI {
     resetDeviceConfig: () => Promise<{ ok: boolean; error?: string }>;
     uploadPageImage: (payload: PageImageUploadPayload) => Promise<{ ok: boolean; error?: string }>;
     clearPageImage: (pageIndex: number) => Promise<{ ok: boolean; error?: string }>;
+    wifiScan: () => Promise<{ ok: boolean; networks?: WifiApCandidate[]; error?: string }>;
+    wifiGetStatus: () => Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }>;
+    wifiSetConfig: (payload: {
+      ssid: string;
+      password: string;
+      autoConnect: boolean;
+    }) => Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }>;
+    wifiDisconnect: (clearSaved?: boolean) => Promise<{ ok: boolean; wifi?: WifiDeviceStatus; error?: string }>;
     onImageUploadProgress: (callback: (event: ImageUploadProgressEvent) => void) => () => void;
     onConnectionEvent: (callback: (event: { type: 'disconnected' | 'reconnected' | 'error' | 'macro_event' | 'traffic'; payload?: unknown }) => void) => () => void;
   };
   app?: {
     setBackgroundTrayEnabled: (enabled: boolean) => Promise<{ ok: boolean }>;
+  };
+  calendar?: {
+    getConfig: () => Promise<{ ok: boolean; config?: CalendarSyncConfig; error?: string }>;
+    saveConfig: (config: CalendarSyncConfig) => Promise<{ ok: boolean; error?: string }>;
+    fetchEvents: (
+      icsUrl: string
+    ) => Promise<{ ok: boolean; events?: CalendarEventItem[]; error?: string }>;
   };
   config: {
     load: () => Promise<{ ok: boolean; config?: AppConfig; error?: string }>;
